@@ -1,9 +1,9 @@
 {
   "metrik_adi": "Hata makro F1",
   "metrik_degeri": 0.9929078014184397,
-  "fps": 146.2567489491224,
-  "gecikme_ort_ms": 6.837291319444445,
-  "gecikme_p95_ms": 9.38407,
+  "fps": 103.1214874243346,
+  "gecikme_ort_ms": 9.6973,
+  "gecikme_p95_ms": 12.451134999999999,
   "ornek_sayisi": 288,
   "ek_metrikler": {
     "f1_ok": 0.9990319457889641,
@@ -16,7 +16,7 @@
     "dogru_kit": 72,
     "yanlis_alarm": 0,
     "goz_dogruluk": 0.9982638888888888,
-    "piksel_makro_f1": 0.7224921966835768,
+    "piksel_makro_f1": 0.7330637865486604,
     "cizim_makro_f1": 0.989247311827957,
     "cizim_tam_eslesme": 0.96875,
     "fotograf_makro_f1": 1.0,

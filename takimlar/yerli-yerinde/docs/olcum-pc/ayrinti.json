@@ -2,6 +2,7 @@
   "motor": "OpenCV CPU",
   "esik": 0.2,
   "model_sha256": "100c1cc7de7a4d05fcfba8efb964c6fc08bab92695fcab848236d6c7fde541d9",
+  "test_sha256": "902d2ced160acdc14e8510ff4bdbc88fe8bfef04eea1ddb3d5dab6207a7c4c85",
   "sistem": "Windows",
   "mimari": "AMD64",
   "python": "3.13.7",

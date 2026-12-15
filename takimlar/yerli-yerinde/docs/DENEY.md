@@ -8,6 +8,7 @@ Proje klasöründe aşağıdaki komutlar kameraya ve internete gerek duymaz. Mod
 
 ```bash
 python3 src/evaluate.py --backend opencv --test-seti test-seti --sonuc cikti/sonuc.json
+python3 tests/sonuc_kontrolu.py cikti --motor opencv --birebir
 python3 -m unittest discover -s tests -v
 python3 training/compile_tidl.py --dry-run --frames 50
 ```
@@ -20,7 +21,7 @@ python3 training/compile_tidl.py --dry-run --frames 50
 - `fps` alanı saniyede işlenen çift sayısıdır. Kamera kare hızı olarak kullanılmamalıdır. Canlı uygulamadaki gönderim sıklığı ve işlem süresi farklıdır.
 - Her hata sınıfı için F1, doğru pozitiflerin iki katının tahmin edilen ve gerçek örnek sayıları toplamına bölünmesidir. Ana ölçüt eksik, fazla ve yanlış sınıflarının F1 ortalamasıdır. Normal gözlerle dolu bir kit böylece skoru tek başına belirleyemez.
 - Kit düzeyinde en az bir hata varken tüm gözlere normal denirse kaçırılmış kit sayılır. Sağlam bir kitin herhangi bir gözü işaretlenirse yanlış alarm sayılır. Tam eşleşme tüm 12 sınıfın aynı anda doğru bulunmasıdır.
-- Piksel karşılaştırması aynı beyaz dengesini kullanır. Ortalama koyulukla doluluğu, ortalama mutlak RGB farkıyla değişimi ölçer. En yüksek doğrulama F1 değerine göre doluluk eşiği 0,035 ve değişim eşiği 0,115 seçildi. Önceki 0,030 doluluk ayarıyla 288 test çiftinde %73,31 F1, seçilen ayarla %72,25 F1 elde edildi.
+- Piksel karşılaştırması aynı beyaz dengesini kullanır. Ortalama koyulukla doluluğu, ortalama mutlak RGB farkıyla değişimi ölçer. Piksel tabanlı yöntemde yenilenen doğrulama setinin seçtiği doluluk eşiği 0,030, değişim eşiği 0,115’tir. Testte %73,31 makro F1 elde edilir. Önceki 0,035 doluluk eşiği %72,25 F1 vermişti.
 - Karşılıklı en yakın eş olan iki parçanın gerçekten takas edildiğine güçlü kanıt varsa gözler ayrıca yanlış olarak işaretlenir. Çapraz uzaklık en fazla 0,08 olmalı ve ikinci en iyi komşu uzaklığı 3 katından en az 0,03 daha yüksek olmalıdır. Birden fazla adayda taşınacak parçayı tahmin etmeye zorlanmaz.
 
 ## İlk model ve eşik seçimi

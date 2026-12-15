@@ -85,18 +85,18 @@ Ayrıntılı canlı kullanım ve SSH tüneli için [docs/CANLI.md](docs/CANLI.md
 | Ölçüt | Sonuç |
 |---|---:|
 | Hata makro F1 | %99,29 |
-| Aynı çiftlerde piksel farkı yöntemi | %72,25 |
+| Aynı çiftlerde piksel farkı yöntemi | %73,31 |
 | 12 gözün tamamı doğru | 282 / 288 |
 | Hatalı kitte hiç uyarı verilmedi | 3 / 216 |
 | Doğru kitte yanlış alarm | 0 / 72 |
-| Çift başına ortalama ve p95 | 6,84 ve 9,38 ms |
-| Saniyede işlenen çift | 146,26 |
+| Çift başına ortalama ve p95 | 9,70 ve 12,45 ms |
+| Saniyede işlenen çift | 103,12 |
 
 Eşit sayıda parça bulunan iki farklı dizilimi ayırt etmek için ağ hem doluluğu hem görünümü öğrenir. 66 ikili takas ve taşıma denemesinin tümü prova görsellerinde doğru düzeltmeyi verdi. Testteki 6 göz hatasının tamamı yanlış parçanın kabul edilmesiydi. 3 kitte tek hata buydu. Kalan 3 kit başka hataları sayesinde uyarı aldı.
 
 **Yeni görüntülerle sınama** · Model ve karar eşiği sabitlendikten sonra farklı tohumlarla üretilen [120 zor çiftte](docs/olcum-pc/ayri-test.json) çözünürlük yarıya indirildi, sert gölge ve JPEG sıkıştırması uygulandı. Hata makro F1 %98,04 oldu. 113 kitin tüm gözleri doğru sınıflandı. Hatalı 90 kitin 2’si kaçtı ve sağlam 30 kitin 3’ünde yanlış alarm oluştu. Bu sınama da yapay görüntülerle yapıldı.
 
-[Ölçüm dosyası](docs/olcum-pc/sonuc.json) · [Her örneğin tahmini](docs/olcum-pc/ayrinti.json) · [Veri ayrımı, deneyi tekrarlama ve sınırlar](docs/DENEY.md)
+[Ölçüm dosyası](docs/olcum-pc/sonuc.json) · [Her örneğin tahmini](docs/olcum-pc/ayrinti.json) · [İki koşuyu doğrulama](docs/O1.md#iki-çalıştırma-arasındaki-farkı-bulma) · [Veri ayrımı, deneyi tekrarlama ve sınırlar](docs/DENEY.md)
 
 ## Demo videosu
 
