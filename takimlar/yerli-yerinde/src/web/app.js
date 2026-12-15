@@ -1,0 +1,898 @@
+(() => {
+  "use strict";
+
+  const STATE_META = {
+    ok: { label: "Doğru", short: "Doğru" },
+    missing: { label: "Eksik", short: "Eksik" },
+    extra: { label: "Fazla", short: "Fazla" },
+    wrong: { label: "Yanlış", short: "Yanlış" },
+  };
+
+  const TOOL_HINTS = {
+    inspect: "Bir göz seçip detayını inceleyin veya yukarıdaki araçla tek tıkla parça değiştirin.",
+    restore: "Doğru Yap aktif: Herhangi bir göze tıklayarak referans parçasına geri döndürün.",
+    remove: "Eksik Yap aktif: Tıklanan gözdeki parça çıkarılır ve gerçek motor yeniden değerlendirir.",
+    wrong: "Yanlış Parça aktif: Tıklanan göze farklı bir parça yerleştirilir.",
+    extra: "Fazla Ekle aktif: Boş veya seçili göze fazladan bir parça yerleştirilir.",
+    swap: "Yer Değiştir aktif: Önce birinci göze, sonra ikinci göze tıklayarak yer değiştirin.",
+  };
+
+  const els = {
+    modeBtns: Array.from(document.querySelectorAll(".mode-btn")),
+    viewBtns: Array.from(document.querySelectorAll(".view-btn")),
+    scenarioBtns: Array.from(document.querySelectorAll(".chip-btn")),
+    toolBtns: Array.from(document.querySelectorAll(".tool-btn")),
+    quickBtns: Array.from(document.querySelectorAll(".mini-btn")),
+
+    topEngine: document.getElementById("top-engine"),
+    topMs: document.getElementById("top-ms"),
+    pdfLink: document.getElementById("pdf-link"),
+
+    stageFrame: document.getElementById("stage-frame"),
+    stageBadge: document.getElementById("stage-badge"),
+    gridImg: document.getElementById("grid-img"),
+    gridOverlay: document.getElementById("grid-overlay"),
+    placeholder: document.getElementById("stage-placeholder"),
+    placeholderTitle: document.getElementById("placeholder-title"),
+    placeholderDesc: document.getElementById("placeholder-desc"),
+    pipWrap: document.getElementById("pip-wrap"),
+    browserVideo: document.getElementById("browser-video"),
+
+    splitPanel: document.getElementById("split-panel"),
+    splitRefImg: document.getElementById("split-ref-img"),
+    splitRefEmpty: document.getElementById("split-ref-empty"),
+    splitNowImg: document.getElementById("split-now-img"),
+    splitNowEmpty: document.getElementById("split-now-empty"),
+
+    controlsDemo: document.getElementById("controls-demo"),
+    controlsBrowser: document.getElementById("controls-browser"),
+    controlsUsb: document.getElementById("controls-usb"),
+    toolHint: document.getElementById("tool-hint"),
+
+    btnBrowserToggle: document.getElementById("btn-browser-toggle"),
+    btnBrowserRef: document.getElementById("btn-browser-ref"),
+    btnBrowserClear: document.getElementById("btn-browser-clear"),
+
+    usbDevice: document.getElementById("usb-device"),
+    btnUsbToggle: document.getElementById("btn-usb-toggle"),
+    btnUsbRef: document.getElementById("btn-usb-ref"),
+    btnUsbClear: document.getElementById("btn-usb-clear"),
+
+    btnQuickRef: document.getElementById("btn-quick-ref"),
+    verdictCard: document.getElementById("verdict-card"),
+    verdictCounts: document.getElementById("verdict-counts"),
+    verdictTitle: document.getElementById("verdict-title"),
+    verdictMessage: document.getElementById("verdict-message"),
+
+    actionsCount: document.getElementById("actions-count"),
+    actionsList: document.getElementById("actions-list"),
+    actionsEmpty: document.getElementById("actions-empty"),
+
+    mInfer: document.getElementById("m-infer"),
+    mAlign: document.getElementById("m-align"),
+    mEngine: document.getElementById("m-engine"),
+    mFlow: document.getElementById("m-flow"),
+
+    refThumb: document.getElementById("ref-thumb"),
+    refThumbEmpty: document.getElementById("ref-thumb-empty"),
+    refSource: document.getElementById("ref-source"),
+
+    inspectorSlot: document.getElementById("inspector-slot"),
+    inspectorState: document.getElementById("inspector-state"),
+    inspectorDist: document.getElementById("inspector-dist"),
+    inspectorQuick: document.getElementById("inspector-quick"),
+
+    toast: document.getElementById("toast"),
+  };
+
+  const app = {
+    state: null,
+    view: "live",
+    tool: "inspect",
+    selectedSlot: "A1",
+    swapSource: null,
+    lastRefImage: null,
+    lastNowImage: null,
+
+    browserStream: null,
+    browserRunning: false,
+    browserRunId: 0,
+    browserCanvas: document.createElement("canvas"),
+    browserPendingRef: false,
+    browserTimer: null,
+    browserBusy: false,
+
+    usbRunId: 0,
+    usbTimer: null,
+    usbBusy: false,
+    usbPendingRef: false,
+    toastTimer: null,
+  };
+
+  function clearLocalDecision(status, message) {
+    app.lastNowImage = null;
+    if (!app.state) return;
+    app.state = {
+      ...app.state,
+      status,
+      message,
+      decision: null,
+      now_image: null,
+      metrics: {
+        ...(app.state.metrics || {}),
+        infer_ms: null,
+      },
+    };
+    render();
+  }
+
+  async function fetchWithTimeout(url, options = {}, timeoutMs = 5000) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      return await fetch(url, {
+        cache: "no-store",
+        ...options,
+        signal: controller.signal,
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  function showToast(msg) {
+    els.toast.textContent = msg;
+    els.toast.classList.remove("is-hidden");
+    clearTimeout(app.toastTimer);
+    app.toastTimer = setTimeout(() => {
+      els.toast.classList.add("is-hidden");
+    }, 3400);
+  }
+
+  async function apiJson(url, options = {}, timeoutMs = 5000) {
+    const resp = await fetchWithTimeout(
+      url,
+      {
+        ...options,
+        headers: {
+          "Content-Type": "application/json",
+          ...(options.headers || {}),
+        },
+      },
+      timeoutMs
+    );
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) {
+      throw new Error(data.error || `Sunucu hatası (${resp.status})`);
+    }
+    return data;
+  }
+
+  function buildGridCells(slots) {
+    els.gridOverlay.innerHTML = "";
+    slots.forEach((slot) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "cell state-cleared";
+      btn.dataset.slot = slot;
+      btn.setAttribute("role", "gridcell");
+      btn.innerHTML =
+        `<div class="cell-top">` +
+        `<span class="cell-slot">${slot}</span>` +
+        `<span class="cell-dist"></span>` +
+        `</div>` +
+        `<span class="cell-tag">Beklemede</span>`;
+      btn.addEventListener("click", () => onCellClick(slot));
+      els.gridOverlay.appendChild(btn);
+    });
+  }
+
+  function mergeState(next) {
+    if (!next) return;
+    if (next.ref_image) {
+      app.lastRefImage = next.ref_image;
+    } else if (!next.has_reference) {
+      app.lastRefImage = null;
+    }
+    if (next.now_image) {
+      app.lastNowImage = next.now_image;
+    } else if (
+      next.status === "no_markers" ||
+      next.status === "camera_idle" ||
+      next.status === "demo_unavailable"
+    ) {
+      app.lastNowImage = null;
+    }
+    app.state = next;
+    if (!els.gridOverlay.children.length && Array.isArray(next.grid)) {
+      buildGridCells(next.grid);
+    }
+    render();
+  }
+
+  function render() {
+    const s = app.state;
+    if (!s) return;
+
+    // Top bar
+    els.topEngine.textContent = s.engine_name || "—";
+    const inferMs = s.metrics && s.metrics.infer_ms != null ? `${s.metrics.infer_ms.toFixed(1)} ms` : "— ms";
+    els.topMs.textContent = inferMs;
+    els.pdfLink.classList.toggle("is-hidden", s.pdf_available === false);
+
+    // Mode tabs & control panels
+    els.modeBtns.forEach((b) => b.classList.toggle("is-active", b.dataset.mode === s.mode));
+    els.controlsDemo.classList.toggle("is-hidden", s.mode !== "demo");
+    els.controlsBrowser.classList.toggle("is-hidden", s.mode !== "browser");
+    els.controlsUsb.classList.toggle("is-hidden", s.mode !== "usb");
+    els.inspectorQuick.classList.toggle("is-hidden", s.mode !== "demo");
+
+    els.scenarioBtns.forEach((b) => b.classList.toggle("is-active", b.dataset.scenario === s.scenario));
+    els.toolBtns.forEach((b) => b.classList.toggle("is-active", b.dataset.tool === app.tool));
+
+    // View tabs
+    els.viewBtns.forEach((b) => b.classList.toggle("is-active", b.dataset.view === app.view));
+    const isSplit = app.view === "split";
+    els.stageFrame.classList.toggle("is-hidden", isSplit);
+    els.splitPanel.classList.toggle("is-hidden", !isSplit);
+
+    // Stage images
+    const showRefOnMain = app.view === "ref";
+    const mainSrc = showRefOnMain ? app.lastRefImage : app.lastNowImage;
+    if (mainSrc) {
+      els.gridImg.src = mainSrc;
+      els.gridImg.classList.remove("is-empty");
+    } else {
+      els.gridImg.removeAttribute("src");
+      els.gridImg.classList.add("is-empty");
+    }
+
+    // Split panel images
+    if (app.lastRefImage) {
+      els.splitRefImg.src = app.lastRefImage;
+      els.splitRefEmpty.classList.add("is-hidden");
+    } else {
+      els.splitRefImg.removeAttribute("src");
+      els.splitRefEmpty.classList.remove("is-hidden");
+    }
+    if (app.lastNowImage) {
+      els.splitNowImg.src = app.lastNowImage;
+      els.splitNowEmpty.classList.add("is-hidden");
+    } else {
+      els.splitNowImg.removeAttribute("src");
+      els.splitNowEmpty.classList.remove("is-hidden");
+    }
+
+    // Placeholder & PiP
+    const showPlaceholder = !mainSrc && !isSplit;
+    els.placeholder.classList.toggle("is-hidden", !showPlaceholder);
+    if (showPlaceholder) {
+      if (showRefOnMain) {
+        els.placeholderTitle.textContent = "Referans Henüz Alınmadı";
+        els.placeholderDesc.textContent = "Altlığı hizaladıktan sonra 'Referans Al' düğmesine basın.";
+      } else if (s.status === "no_markers") {
+        els.placeholderTitle.textContent = "İşaret Kaybı — Karar Temizlendi";
+        els.placeholderDesc.textContent = s.message || "Dört köşe ArUco işaretini görünür tutun.";
+      } else if (s.status === "demo_unavailable") {
+        els.placeholderTitle.textContent = "Prova Görselleri Hazır Değil";
+        els.placeholderDesc.textContent = s.message || "model/prova görselleri bekleniyor.";
+      } else if (s.mode === "browser") {
+        els.placeholderTitle.textContent = app.browserRunning ? "Altlık Bekleniyor" : "Tarayıcı Kamerası Kapalı";
+        els.placeholderDesc.textContent = app.browserRunning
+          ? "Dört köşe işaretli A4 altlığı kameraya gösterin."
+          : "Kamera yalnızca sizin onayınızla açılır. Kareler yalnızca yerel sunucuya bellekte gider.";
+      } else {
+        els.placeholderTitle.textContent = s.usb_active ? "USB Kare Bekleniyor" : "Kart USB Kamerası Kapalı";
+        els.placeholderDesc.textContent = s.usb_active
+          ? "Dört köşe işaretli A4 altlığı kameraya gösterin."
+          : "Kamera yalnızca siz başlattığınızda açılır. Kareler diske yazılmaz.";
+      }
+    }
+    els.pipWrap.classList.toggle("is-hidden", !(s.mode === "browser" && app.browserRunning));
+
+    // Stage badge
+    renderStatusBadge(s);
+
+    // Cell overlays (decision is ALWAYS null on moving / no_markers / no_reference / camera_idle)
+    const cellsBySlot = {};
+    if (s.decision && Array.isArray(s.decision.cells)) {
+      s.decision.cells.forEach((c) => {
+        cellsBySlot[c.slot] = c;
+      });
+    }
+    const overlayMuted = showRefOnMain || !s.decision;
+    Array.from(els.gridOverlay.children).forEach((el) => {
+      const slot = el.dataset.slot;
+      const cellData = overlayMuted ? null : cellsBySlot[slot];
+      el.classList.remove("state-ok", "state-missing", "state-extra", "state-wrong", "state-cleared");
+      el.classList.toggle("is-selected", slot === app.selectedSlot);
+      el.classList.toggle("is-swap-source", slot === app.swapSource);
+
+      const distEl = el.querySelector(".cell-dist");
+      const tagEl = el.querySelector(".cell-tag");
+
+      if (showRefOnMain) {
+        el.classList.add("state-cleared");
+        distEl.textContent = "";
+        tagEl.textContent = "Referans";
+      } else if (!cellData) {
+        el.classList.add("state-cleared");
+        distEl.textContent = "";
+        tagEl.textContent = s.status === "moving" ? "Hareket" : "—";
+      } else {
+        el.classList.add(`state-${cellData.state}`);
+        distEl.textContent = typeof cellData.distance === "number" ? `d=${cellData.distance.toFixed(2)}` : "";
+        tagEl.textContent = (STATE_META[cellData.state] || {}).short || cellData.state;
+      }
+    });
+
+    // Verdict card
+    renderVerdict(s);
+
+    // Actions list (cleared whenever s.decision is null)
+    const actions = s.decision && Array.isArray(s.decision.actions) ? s.decision.actions : [];
+    els.actionsCount.textContent = String(actions.length);
+    els.actionsList.innerHTML = "";
+    if (actions.length > 0) {
+      els.actionsEmpty.classList.add("is-hidden");
+      actions.forEach((txt) => {
+        const li = document.createElement("li");
+        li.textContent = txt;
+        els.actionsList.appendChild(li);
+      });
+    } else {
+      els.actionsEmpty.classList.remove("is-hidden");
+      if (s.status === "moving" || s.status === "no_markers") {
+        els.actionsEmpty.textContent = "Önceki karar temizlendi; yeni karar bekleniyor.";
+      } else if (s.decision && s.decision.ok) {
+        els.actionsEmpty.textContent = "Düzeltme gerekmiyor — tüm gözler referansla uyumlu.";
+      } else {
+        els.actionsEmpty.textContent = "Aktif düzeltme önerisi yok.";
+      }
+    }
+
+    // Telemetry
+    const m = s.metrics || {};
+    els.mInfer.textContent = m.infer_ms != null ? `${m.infer_ms.toFixed(2)} ms` : "—";
+    els.mAlign.textContent = m.align_ms != null ? `${m.align_ms.toFixed(1)} ms` : "—";
+    els.mEngine.textContent = s.engine_name || "—";
+    if (m.fps != null) {
+      const mot = m.motion_score != null ? ` · Δ${m.motion_score.toFixed(1)}` : "";
+      els.mFlow.textContent = `${m.fps.toFixed(1)} FPS${mot}`;
+    } else if (s.mode === "demo") {
+      els.mFlow.textContent = s.custom_edits > 0 ? `Özel (${s.custom_edits})` : "Sentetik";
+    } else {
+      els.mFlow.textContent = "—";
+    }
+
+    // Reference preview
+    if (app.lastRefImage && s.has_reference) {
+      els.refThumb.src = app.lastRefImage;
+      els.refThumbEmpty.classList.add("is-hidden");
+    } else {
+      els.refThumb.removeAttribute("src");
+      els.refThumbEmpty.classList.remove("is-hidden");
+    }
+    els.refSource.textContent = s.has_reference && s.ref_source ? s.ref_source : "Henüz alınmadı";
+
+    // Camera buttons
+    els.btnBrowserToggle.textContent = app.browserRunning
+      ? "Tarayıcı Kamerasını Durdur"
+      : "Tarayıcı Kamerasını Başlat";
+    els.btnBrowserToggle.classList.toggle("btn-danger", app.browserRunning);
+    els.btnBrowserToggle.classList.toggle("btn-primary", !app.browserRunning);
+    els.btnBrowserRef.disabled = !app.browserRunning;
+    els.btnBrowserRef.textContent = app.browserPendingRef ? "Referans Bekleniyor…" : "Referans Al";
+    els.btnBrowserRef.classList.toggle("is-pending", app.browserPendingRef);
+
+    els.btnUsbToggle.textContent = s.usb_active
+      ? "Kart Kamerasını Durdur"
+      : "Kart Kamerasını Başlat";
+    els.btnUsbToggle.classList.toggle("btn-danger", s.usb_active);
+    els.btnUsbToggle.classList.toggle("btn-primary", !s.usb_active);
+    els.btnUsbRef.disabled = !s.usb_active;
+    els.btnUsbRef.textContent = app.usbPendingRef ? "Referans Bekleniyor…" : "Referans Al";
+    els.btnUsbRef.classList.toggle("is-pending", app.usbPendingRef);
+    els.usbDevice.disabled = s.usb_active;
+    if (s.usb_active && s.usb_device != null) {
+      els.usbDevice.value = String(s.usb_device);
+    }
+
+    const canCaptureRef =
+      (s.mode === "demo" && !!app.lastNowImage) ||
+      (s.mode === "browser" && app.browserRunning) ||
+      (s.mode === "usb" && s.usb_active);
+    const anyPendingRef =
+      (s.mode === "browser" && app.browserPendingRef) ||
+      (s.mode === "usb" && app.usbPendingRef);
+    els.btnQuickRef.disabled = !canCaptureRef;
+    els.btnQuickRef.textContent = anyPendingRef ? "Bekleniyor…" : "Referans Al";
+    els.btnQuickRef.classList.toggle("is-pending", anyPendingRef);
+
+    // Inspector
+    renderInspector(cellsBySlot[app.selectedSlot] || null);
+  }
+
+  function renderStatusBadge(s) {
+    const badge = els.stageBadge;
+    badge.className = "status-chip";
+    if (s.status === "ready" && s.decision && s.decision.ok) {
+      badge.classList.add("status-ok");
+      badge.textContent = "Hizalı · Uyumlu";
+    } else if (s.status === "ready" && s.decision && !s.decision.ok) {
+      badge.classList.add("status-error");
+      badge.textContent = "Hizalı · Fark Var";
+    } else if (s.status === "moving") {
+      badge.classList.add("status-warn");
+      badge.textContent = "Hareket — Karar Temizlendi";
+    } else if (s.status === "no_markers") {
+      badge.classList.add("status-warn");
+      badge.textContent = "İşaret Kaybı — Karar Temizlendi";
+    } else if (s.status === "no_reference") {
+      badge.classList.add("status-neutral");
+      badge.textContent = "Hizalı · Referans Bekleniyor";
+    } else if (s.status === "demo_unavailable") {
+      badge.classList.add("status-warn");
+      badge.textContent = "Prova Görseli Yok";
+    } else {
+      badge.classList.add("status-neutral");
+      badge.textContent = "Kamera Kapalı";
+    }
+  }
+
+  function renderVerdict(s) {
+    const card = els.verdictCard;
+    card.className = "card verdict-card";
+
+    if (s.status === "ready" && s.decision) {
+      const counts = { ok: 0, missing: 0, extra: 0, wrong: 0 };
+      s.decision.cells.forEach((c) => {
+        if (counts[c.state] != null) counts[c.state] += 1;
+      });
+      if (s.decision.ok) {
+        card.classList.add("verdict-ok");
+        els.verdictTitle.textContent = "KİT TAMAM";
+        els.verdictCounts.textContent = "12/12 Doğru";
+      } else {
+        card.classList.add("verdict-fail");
+        els.verdictTitle.textContent = "DÜZELTME GEREKİYOR";
+        const parts = [];
+        if (counts.missing) parts.push(`${counts.missing} Eksik`);
+        if (counts.extra) parts.push(`${counts.extra} Fazla`);
+        if (counts.wrong) parts.push(`${counts.wrong} Yanlış`);
+        els.verdictCounts.textContent = parts.join(" · ") || `${counts.ok}/12`;
+      }
+      els.verdictMessage.textContent = s.message || "";
+      return;
+    }
+
+    els.verdictCounts.textContent = "Karar yok";
+    if (s.status === "moving") {
+      card.classList.add("verdict-warn");
+      els.verdictTitle.textContent = "HAREKET ALGILANDI";
+    } else if (s.status === "no_markers") {
+      card.classList.add("verdict-warn");
+      els.verdictTitle.textContent = "İŞARET KAYBI";
+    } else if (s.status === "no_reference") {
+      card.classList.add("verdict-neutral");
+      els.verdictTitle.textContent = "REFERANS BEKLENİYOR";
+    } else if (s.status === "demo_unavailable") {
+      card.classList.add("verdict-warn");
+      els.verdictTitle.textContent = "PROVA HAZIR DEĞİL";
+    } else {
+      card.classList.add("verdict-neutral");
+      els.verdictTitle.textContent = "KAMERA KAPALI";
+    }
+    els.verdictMessage.textContent = s.message || "";
+  }
+
+  function renderInspector(cellData) {
+    els.inspectorSlot.textContent = app.selectedSlot;
+    if (!cellData) {
+      els.inspectorState.textContent = "Beklemede";
+      els.inspectorDist.textContent = "—";
+      return;
+    }
+    els.inspectorState.textContent = (STATE_META[cellData.state] || {}).label || cellData.state;
+    els.inspectorDist.textContent = typeof cellData.distance === "number" ? cellData.distance.toFixed(4) : "—";
+  }
+
+  async function onCellClick(slot) {
+    app.selectedSlot = slot;
+    const s = app.state;
+    if (!s || s.mode !== "demo" || app.tool === "inspect") {
+      app.swapSource = null;
+      render();
+      return;
+    }
+
+    if (app.tool === "swap") {
+      if (!app.swapSource) {
+        app.swapSource = slot;
+        els.toolHint.textContent = `${slot} seçildi. Şimdi yer değiştirmek istediğiniz ikinci göze tıklayın.`;
+        render();
+        return;
+      }
+      if (app.swapSource === slot) {
+        app.swapSource = null;
+        els.toolHint.textContent = TOOL_HINTS.swap;
+        render();
+        return;
+      }
+      const fromSlot = app.swapSource;
+      app.swapSource = null;
+      els.toolHint.textContent = TOOL_HINTS.swap;
+      await applyCellEdit("swap", fromSlot, slot);
+      return;
+    }
+
+    await applyCellEdit(app.tool, slot, null);
+  }
+
+  async function applyCellEdit(action, slot, targetSlot) {
+    if (app.view === "ref") {
+      app.view = "live";
+    }
+    try {
+      const data = await apiJson("/api/demo/cell", {
+        method: "POST",
+        body: JSON.stringify({ action, slot, target_slot: targetSlot }),
+      });
+      mergeState(data);
+    } catch (err) {
+      showToast(err.message);
+    }
+  }
+
+  async function switchMode(mode) {
+    if (app.state && app.state.mode === mode) return;
+    stopBrowserCamera({ notifyServer: false });
+    stopUsbPolling();
+    app.swapSource = null;
+    try {
+      const data = await apiJson("/api/mode", {
+        method: "POST",
+        body: JSON.stringify({ mode }),
+      });
+      mergeState(data);
+    } catch (err) {
+      showToast(err.message);
+    }
+  }
+
+  async function selectScenario(scenario) {
+    app.swapSource = null;
+    if (app.view === "ref") {
+      app.view = "live";
+    }
+    try {
+      const data = await apiJson("/api/demo/scenario", {
+        method: "POST",
+        body: JSON.stringify({ scenario }),
+      });
+      mergeState(data);
+    } catch (err) {
+      showToast(err.message);
+    }
+  }
+
+  async function captureReference() {
+    if (!app.state) return;
+    if (app.state.mode === "browser" && app.browserRunning) {
+      app.browserPendingRef = !app.browserPendingRef;
+      render();
+      showToast(
+        app.browserPendingRef
+          ? "Sonraki kararlı kare referans olarak kaydedilecek…"
+          : "Bekleyen referans isteği iptal edildi."
+      );
+      return;
+    }
+    if (app.state.mode === "usb" && app.state.usb_active) {
+      app.usbPendingRef = !app.usbPendingRef;
+      render();
+      showToast(
+        app.usbPendingRef
+          ? "Sonraki kararlı USB karesi referans olarak kaydedilecek…"
+          : "Bekleyen referans isteği iptal edildi."
+      );
+      return;
+    }
+    try {
+      const data = await apiJson("/api/reference/capture", { method: "POST", body: "{}" });
+      mergeState(data);
+      showToast("Referans kaydedildi.");
+    } catch (err) {
+      showToast(err.message);
+    }
+  }
+
+  async function clearReference() {
+    try {
+      const data = await apiJson("/api/reference/clear", { method: "POST", body: "{}" });
+      mergeState(data);
+      showToast("Referans temizlendi.");
+    } catch (err) {
+      showToast(err.message);
+    }
+  }
+
+  /* Browser Camera (getUserMedia -> JPEG -> POST /api/frame) */
+  async function startBrowserCamera() {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      showToast("Tarayıcı kamera API'si (getUserMedia) bu bağlamda kullanılamıyor. 127.0.0.1 üzerinden açın.");
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: {
+          facingMode: { ideal: "environment" },
+          width: { ideal: 1280 },
+          height: { ideal: 720 },
+        },
+        audio: false,
+      });
+      app.browserRunId += 1;
+      const runId = app.browserRunId;
+      app.browserStream = stream;
+      app.browserRunning = true;
+      app.browserPendingRef = false;
+      stream.getVideoTracks().forEach((track) => {
+        track.addEventListener("ended", () => {
+          if (app.browserRunning && runId === app.browserRunId) {
+            stopBrowserCamera({
+              notifyServer: true,
+              reason: "Tarayıcı kamera bağlantısı kesildi — önceki karar temizlendi.",
+            });
+            showToast("Tarayıcı kamera bağlantısı kesildi.");
+          }
+        });
+      });
+      els.browserVideo.srcObject = stream;
+      await els.browserVideo.play();
+      render();
+      scheduleBrowserFrame(120);
+    } catch (err) {
+      showToast(`Tarayıcı kamerası açılamadı: ${err.message || err.name}`);
+    }
+  }
+
+  function stopBrowserCamera({ notifyServer = true, reason = null } = {}) {
+    const wasBrowserMode = Boolean(app.state && app.state.mode === "browser");
+    app.browserRunId += 1;
+    app.browserRunning = false;
+    app.browserPendingRef = false;
+    clearTimeout(app.browserTimer);
+    app.browserTimer = null;
+    if (app.browserStream) {
+      app.browserStream.getTracks().forEach((t) => t.stop());
+      app.browserStream = null;
+    }
+    els.browserVideo.srcObject = null;
+    if (wasBrowserMode) {
+      clearLocalDecision(
+        "camera_idle",
+        reason || "Tarayıcı kamerası durduruldu. Başlatmak için düğmeye basın."
+      );
+      if (notifyServer) {
+        apiJson("/api/browser/stop", { method: "POST", body: "{}" }, 3000)
+          .then((data) => {
+            if (!app.browserRunning && app.state && app.state.mode === "browser") {
+              mergeState(reason ? { ...data, message: reason } : data);
+            }
+          })
+          .catch(() => {});
+      }
+    } else {
+      render();
+    }
+  }
+
+  function scheduleBrowserFrame(delayMs) {
+    clearTimeout(app.browserTimer);
+    if (!app.browserRunning) return;
+    app.browserTimer = setTimeout(sendBrowserFrame, delayMs);
+  }
+
+  async function sendBrowserFrame() {
+    if (!app.browserRunning || app.browserBusy) return;
+    const runId = app.browserRunId;
+    const video = els.browserVideo;
+    if (video.readyState < 2 || !video.videoWidth || !video.videoHeight) {
+      scheduleBrowserFrame(150);
+      return;
+    }
+    app.browserBusy = true;
+    try {
+      const maxW = 1024;
+      const scale = video.videoWidth > maxW ? maxW / video.videoWidth : 1;
+      const w = Math.round(video.videoWidth * scale);
+      const h = Math.round(video.videoHeight * scale);
+      if (app.browserCanvas.width !== w || app.browserCanvas.height !== h) {
+        app.browserCanvas.width = w;
+        app.browserCanvas.height = h;
+      }
+      const ctx = app.browserCanvas.getContext("2d");
+      ctx.drawImage(video, 0, 0, w, h);
+
+      const blob = await new Promise((resolve) =>
+        app.browserCanvas.toBlob(resolve, "image/jpeg", 0.85)
+      );
+      if (!blob || !app.browserRunning || runId !== app.browserRunId) return;
+
+      const wantRef = app.browserPendingRef;
+      const url = wantRef ? "/api/frame?capture_ref=1" : "/api/frame";
+      const resp = await fetchWithTimeout(
+        url,
+        {
+          method: "POST",
+          headers: { "Content-Type": "image/jpeg" },
+          body: blob,
+        },
+        5000
+      );
+      if (!app.browserRunning || runId !== app.browserRunId) return;
+
+      const data = await resp.json().catch(() => ({}));
+      if (resp.ok) {
+        if (wantRef && data.reference_captured === true) {
+          app.browserPendingRef = false;
+          showToast("Referans kaydedildi.");
+        }
+        mergeState(data);
+      } else {
+        const msg = data.error || `Sunucu hatası (${resp.status})`;
+        clearLocalDecision("no_markers", `${msg} Önceki karar temizlendi.`);
+        showToast(msg);
+      }
+    } catch (err) {
+      if (!app.browserRunning || runId !== app.browserRunId) return;
+      const msg =
+        err && err.name === "AbortError"
+          ? "Sunucu yanıtı zaman aşımına uğradı — önceki karar temizlendi."
+          : "Sunucu bağlantısı kesildi — önceki karar temizlendi.";
+      clearLocalDecision("no_markers", msg);
+      showToast(msg);
+    } finally {
+      app.browserBusy = false;
+      if (app.browserRunning && runId === app.browserRunId) scheduleBrowserFrame(110);
+    }
+  }
+
+  /* Board USB Camera */
+  async function startUsbCamera() {
+    const device = Number(els.usbDevice.value || 0);
+    app.usbRunId += 1;
+    try {
+      const data = await apiJson("/api/usb/start", {
+        method: "POST",
+        body: JSON.stringify({ device }),
+      });
+      mergeState(data);
+      scheduleUsbStep(100);
+    } catch (err) {
+      showToast(err.message);
+    }
+  }
+
+  async function stopUsbCamera() {
+    stopUsbPolling();
+    clearLocalDecision(
+      "camera_idle",
+      "Kart USB kamerası durduruldu. Başlatmak için düğmeye basın."
+    );
+    try {
+      const data = await apiJson("/api/usb/stop", { method: "POST", body: "{}" }, 4000);
+      mergeState(data);
+    } catch (err) {
+      showToast(err.message);
+    }
+  }
+
+  function stopUsbPolling() {
+    app.usbRunId += 1;
+    app.usbPendingRef = false;
+    clearTimeout(app.usbTimer);
+    app.usbTimer = null;
+  }
+
+  function scheduleUsbStep(delayMs) {
+    clearTimeout(app.usbTimer);
+    if (!app.state || !app.state.usb_active) return;
+    app.usbTimer = setTimeout(pollUsbStep, delayMs);
+  }
+
+  async function pollUsbStep() {
+    if (!app.state || !app.state.usb_active || app.usbBusy) return;
+    const runId = app.usbRunId;
+    app.usbBusy = true;
+    try {
+      const wantRef = app.usbPendingRef;
+      const url = wantRef ? "/api/usb/step?capture_ref=1" : "/api/usb/step";
+      const data = await apiJson(url, { method: "POST", body: "{}" }, 5000);
+      if (runId !== app.usbRunId) return;
+      if (wantRef && data.reference_captured === true) {
+        app.usbPendingRef = false;
+        showToast("Referans kaydedildi.");
+      }
+      mergeState(data);
+    } catch (err) {
+      if (runId !== app.usbRunId) return;
+      const msg =
+        err && err.name === "AbortError"
+          ? "USB kamera isteği zaman aşımına uğradı — önceki karar temizlendi."
+          : `${err.message || "USB kamera hatası"} — önceki karar temizlendi.`;
+      clearLocalDecision("no_markers", msg);
+      showToast(msg);
+    } finally {
+      app.usbBusy = false;
+      if (app.state && app.state.usb_active && runId === app.usbRunId) scheduleUsbStep(110);
+    }
+  }
+
+  /* Event Wiring */
+  els.modeBtns.forEach((btn) =>
+    btn.addEventListener("click", () => switchMode(btn.dataset.mode))
+  );
+
+  els.viewBtns.forEach((btn) =>
+    btn.addEventListener("click", () => {
+      app.view = btn.dataset.view;
+      render();
+    })
+  );
+
+  els.scenarioBtns.forEach((btn) =>
+    btn.addEventListener("click", () => selectScenario(btn.dataset.scenario))
+  );
+
+  els.toolBtns.forEach((btn) =>
+    btn.addEventListener("click", () => {
+      app.tool = btn.dataset.tool;
+      app.swapSource = null;
+      els.toolHint.textContent = TOOL_HINTS[app.tool] || "";
+      render();
+    })
+  );
+
+  els.quickBtns.forEach((btn) =>
+    btn.addEventListener("click", () => applyCellEdit(btn.dataset.quick, app.selectedSlot, null))
+  );
+
+  els.btnBrowserToggle.addEventListener("click", () => {
+    if (app.browserRunning) stopBrowserCamera();
+    else startBrowserCamera();
+  });
+  els.btnBrowserRef.addEventListener("click", captureReference);
+  els.btnBrowserClear.addEventListener("click", clearReference);
+
+  els.btnUsbToggle.addEventListener("click", () => {
+    if (app.state && app.state.usb_active) stopUsbCamera();
+    else startUsbCamera();
+  });
+  els.btnUsbRef.addEventListener("click", captureReference);
+  els.btnUsbClear.addEventListener("click", clearReference);
+  els.btnQuickRef.addEventListener("click", captureReference);
+
+  window.addEventListener("beforeunload", () => {
+    if (app.browserRunning && navigator.sendBeacon) {
+      navigator.sendBeacon("/api/browser/stop", "{}");
+    }
+    stopBrowserCamera({ notifyServer: false });
+    stopUsbPolling();
+  });
+
+  async function init() {
+    try {
+      const data = await apiJson("/api/state", { method: "GET", headers: {} });
+      mergeState(data);
+      if (data.usb_active) {
+        scheduleUsbStep(150);
+      }
+    } catch (err) {
+      showToast(`Başlangıç durumu alınamadı: ${err.message}`);
+    }
+  }
+
+  init();
+})();
