@@ -1,0 +1,16 @@
+{
+  "steps": 3600,
+  "part_seeds": [
+    0,
+    5999
+  ],
+  "boards_per_view": 10,
+  "seconds": 50.53,
+  "device": "cuda",
+  "torch": "2.11.0+cu128",
+  "parameters": 35936,
+  "export_max_abs": 5.7220458984375e-06,
+  "seed": 2026,
+  "opset": 12,
+  "input": "1 - white-balanced RGB, 0..1"
+}
