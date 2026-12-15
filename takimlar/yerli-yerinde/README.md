@@ -41,19 +41,20 @@ py -3.12 -m venv .venv
 
 Referans ortam: T3 Gemstone OS Minimal v2026.1 (Ubuntu 22.04) + `t3-gem-o1-edgeai 11.0` (`arm-tidl-j722s`, `t3-onnxruntime`, `/opt/t3-edgeai-env`).
 
-Kurulum tamamlandıktan sonra uygulama internet bağlantısı olmadan çalışır.
+Komutları `takimlar/yerli-yerinde` dizininde başlatın. Referans imajda `ensurepip` bulunmadığından sanal ortamı resmî ölçüm betiği gibi `--without-pip` ile oluşturun. Kurulum tamamlandıktan sonra uygulama internet bağlantısı olmadan çalışır.
 
 ```bash
 # Kurulum (O1 üzerinde sistem t3-onnxruntime paketini koruyarak)
 source /opt/t3-edgeai-env
-python3 -m venv --system-site-packages .venv
-source .venv/bin/activate
-pip install -r requirements.txt
+python3 -m venv --system-site-packages --without-pip "$HOME/.venvs/yerli-yerinde"
+source "$HOME/.venvs/yerli-yerinde/bin/activate"
+python3 -m pip install -r requirements.txt
 
 # Yerel kontrol istasyonunu çalıştırma (127.0.0.1:8080, stdlib HTTP)
 python3 src/app.py --host 127.0.0.1 --port 8080 --backend auto
 
-# test-seti/ ile değerlendirme (repo kök dizininden; degerlendir.sh'ı çalıştırır)
+# Ctrl+C ile istasyonu durdurun. Ardından depo kökünden resmî ölçümü başlatın.
+deactivate
 cd ../..
 python3 olcum/kontrol.py --takim yerli-yerinde
 sudo python3 olcum/calistir.py --takim yerli-yerinde
