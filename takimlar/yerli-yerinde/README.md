@@ -106,7 +106,7 @@ Eşit sayıda parça bulunan iki farklı dizilimi ayırt etmek için ağ hem dol
 
 **Kullanım sınırı** · Tek örnek görsel eşleşmesi, farklı kasa ve boyutları aynı parça sayan bir sınıf denetimi için yetersiz kaldı. [72 çiftlik ek deneyde](docs/DENEY.md#aynı-sınıftan-farklı-parçalar) bu kuralla sağlam sayılan 18 kitin hepsi uyarı aldı.
 
-[Ölçüm dosyası](docs/olcum-pc/sonuc.json) · [Her örneğin tahmini](docs/olcum-pc/ayrinti.json) · [İki koşuyu doğrulama](docs/O1.md#iki-çalıştırma-arasındaki-farkı-bulma) · [Veri ayrımı, deneyi tekrarlama ve sınırlar](docs/DENEY.md)
+[Ölçüm dosyası](docs/olcum-pc/sonuc.json) · [Her örneğin tahmini](docs/olcum-pc/ayrinti.json) · [İki koşuyu doğrulama](docs/O1.md#iki-çalıştırma-arasındaki-farkı-bulma) · [Veri ayrımı, deneyi tekrarlama ve sınırlar](docs/DENEY.md) · [Kör sentetik kamera sınaması (240 çift, CPU ve TIDL)](docs/kor-kamera/RAPOR.md)
 
 ## Demo videosu
 
