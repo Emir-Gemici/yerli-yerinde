@@ -45,7 +45,13 @@ MAX_FRAME_BYTES = 4 * 1024 * 1024
 MOTION_MAD_THRESHOLD = 6.5
 MOTION_RATIO_THRESHOLD = 0.045
 MOTION_DIFF_PIXEL = 18
+CELL_MOTION_MAD_THRESHOLD = 14.0
+CELL_MOTION_RATIO_THRESHOLD = 0.14
+DECISION_CONFIRM_FRAMES = 2
+LIVE_DECISION_STALE_SECONDS = 2.0
 USB_FRAME_STALE_SECONDS = 2.0
+USB_DUPLICATE_STALE_SECONDS = 1.2
+USB_FROZEN_IDENTICAL_FRAMES = 15
 
 
 def _is_loopback_host(host: str) -> bool:
@@ -130,6 +136,10 @@ class StationState:
         self.prev_gray: np.ndarray | None = None
         self.stable_frames = 0
         self.last_frame_ts: float | None = None
+        self.decision_ts: float | None = None
+        self._confirmed_sig: tuple[tuple[str, ...], tuple[str, ...]] | None = None
+        self._candidate_sig: tuple[tuple[str, ...], tuple[str, ...]] | None = None
+        self._candidate_streak = 0
         self.metrics: dict[str, float | None] = {
             "infer_ms": None,
             "align_ms": None,
@@ -147,21 +157,50 @@ class StationState:
         self._usb_latest_frame: np.ndarray | None = None
         self._usb_last_ok_ts: float | None = None
         self._usb_error: str | None = None
+        self._usb_frame_seq = 0
+        self._usb_consumed_seq = 0
+        self._usb_prev_sig: bytes | None = None
+        self._usb_identical_count = 0
 
         self._donor_empty: np.ndarray | None = None
         self._donor_parts: list[np.ndarray] = []
 
         self.load_demo_scenario("mixed")
 
+    def _reset_decision_confirm_locked(self) -> None:
+        self._confirmed_sig = None
+        self._candidate_sig = None
+        self._candidate_streak = 0
+
     def _reset_motion_locked(self) -> None:
         self.prev_gray = None
         self.stable_frames = 0
         self.last_frame_ts = None
+        self._reset_decision_confirm_locked()
 
     def _clear_decision_locked(self, status: str, message: str) -> None:
         self.last_decision = None
+        self.decision_ts = None
         self.status = status
         self.message = message
+
+    def _expire_stale_live_decision_locked(self, now_ts: float | None = None) -> bool:
+        if self.mode not in ("browser", "usb"):
+            return False
+        if self.last_decision is None or self.decision_ts is None:
+            return False
+        ts = time.monotonic() if now_ts is None else now_ts
+        if (ts - self.decision_ts) <= LIVE_DECISION_STALE_SECONDS:
+            return False
+        self._reset_motion_locked()
+        self.now_grid = None
+        self._clear_decision_locked(
+            "stale_frame",
+            "Kare akışı durduğu için önceki karar temizlendi.",
+        )
+        self.metrics["infer_ms"] = None
+        self.metrics["fps"] = None
+        return True
 
     def _update_fps_locked(self, now_ts: float) -> float | None:
         fps = None
@@ -206,6 +245,7 @@ class StationState:
 
     def get_state(self) -> dict:
         with self.lock:
+            self._expire_stale_live_decision_locked()
             return self._snapshot_locked(include_ref=True, include_now=True)
 
     def _collect_donors_locked(self, ref_grid: np.ndarray, ref_code) -> None:
@@ -437,15 +477,23 @@ class StationState:
 
     def capture_reference(self) -> dict:
         with self.lock:
-            if self.mode != "demo" and self.status == "moving":
-                raise ValueError(
-                    "Hareket algılanırken referans alınamaz. Görüntü sabitlenince tekrar deneyin."
+            if self.mode != "demo":
+                stale_frame = (
+                    self.last_frame_ts is None
+                    or (time.monotonic() - self.last_frame_ts) > LIVE_DECISION_STALE_SECONDS
                 )
+                if (
+                    self.status in ("moving", "no_markers", "stale_frame", "camera_idle")
+                    or self.stable_frames < 2
+                    or stale_frame
+                ):
+                    raise ValueError(
+                        "Hareket varken veya kare akışı durmuşken referans alınamaz. Görüntü sabitlenince tekrar deneyin."
+                    )
             if self.now_grid is None:
                 raise ValueError("Referans alınacak hizalanmış bir altlık görüntüsü yok.")
             t0 = time.perf_counter()
             ref_encoded = self.engine.encode(self.now_grid)
-            decision = compare(ref_encoded, ref_encoded)
             infer_ms = round((time.perf_counter() - t0) * 1000.0, 2)
 
             self.ref_grid = self.now_grid.copy()
@@ -457,11 +505,20 @@ class StationState:
             }
             self.ref_source = source_labels.get(self.mode, self.mode)
             self.ref_captured_at = time.time()
-            self.last_decision = decision
-            self.status = "ready"
-            self.message = "Referans kaydedildi. Kit referansla uyumlu."
-            self.stable_frames = 2
+            self._reset_decision_confirm_locked()
             self.metrics["infer_ms"] = infer_ms
+            if self.mode == "demo":
+                decision = compare(ref_encoded, ref_encoded)
+                self.last_decision = decision
+                self.decision_ts = None
+                self.status = "ready"
+                self.message = "Referans kaydedildi. Kit referansla uyumlu."
+                self.stable_frames = 2
+            else:
+                self._clear_decision_locked(
+                    "reference_saved",
+                    "Referans kaydedildi. Yeni kararlı kare bekleniyor.",
+                )
             return self._snapshot_locked(
                 include_ref=True, include_now=True, reference_captured=True
             )
@@ -490,6 +547,7 @@ class StationState:
             self.ref_encoded = None
             self.ref_source = None
             self.ref_captured_at = None
+            self._reset_decision_confirm_locked()
             self._clear_decision_locked(
                 "no_reference" if self.now_grid is not None else "camera_idle",
                 "Referans temizlendi. Yeni kontrol için 'Referans Al' düğmesine basın.",
@@ -504,6 +562,9 @@ class StationState:
             now_ts = time.monotonic()
             prev_ts = self.last_frame_ts
             fps = self._update_fps_locked(now_ts)
+            if prev_ts is not None and (now_ts - prev_ts) > LIVE_DECISION_STALE_SECONDS:
+                self.stable_frames = 0
+                self._reset_decision_confirm_locked()
 
             try:
                 aligned = align(bgr_frame)
@@ -536,8 +597,16 @@ class StationState:
                 diff = cv2.absdiff(gray, self.prev_gray)
                 mad = float(diff.mean())
                 changed_ratio = float((diff > MOTION_DIFF_PIXEL).mean())
-                motion_score = round(mad, 2)
-                if mad > MOTION_MAD_THRESHOLD or changed_ratio > MOTION_RATIO_THRESHOLD:
+                cell_diffs = diff.reshape(3, 48, 4, 48)
+                cell_max_mad = float(cell_diffs.mean(axis=(1, 3)).max())
+                cell_max_ratio = float((cell_diffs > MOTION_DIFF_PIXEL).mean(axis=(1, 3)).max())
+                motion_score = round(max(mad, cell_max_mad), 2)
+                if (
+                    mad > MOTION_MAD_THRESHOLD
+                    or changed_ratio > MOTION_RATIO_THRESHOLD
+                    or cell_max_mad > CELL_MOTION_MAD_THRESHOLD
+                    or cell_max_ratio > CELL_MOTION_RATIO_THRESHOLD
+                ):
                     is_moving = True
 
             was_moving = self.status == "moving"
@@ -546,6 +615,7 @@ class StationState:
 
             if is_moving:
                 self.stable_frames = 0
+                self._reset_decision_confirm_locked()
                 self._clear_decision_locked(
                     "moving",
                     (
@@ -567,8 +637,8 @@ class StationState:
                 )
 
             self.stable_frames += 1
-            dt_prev = (now_ts - prev_ts) if prev_ts is not None else 1.0
-            if was_moving and self.stable_frames < 2 and dt_prev < 0.45:
+            if was_moving and self.stable_frames < 2:
+                self._reset_decision_confirm_locked()
                 self._clear_decision_locked(
                     "moving",
                     (
@@ -590,9 +660,25 @@ class StationState:
                 )
 
             if capture_ref:
+                if self.stable_frames < 2:
+                    self._reset_decision_confirm_locked()
+                    self._clear_decision_locked(
+                        "stabilizing",
+                        "Referans kaydı için kararlı kare bekleniyor...",
+                    )
+                    total_ms = round((time.perf_counter() - t_start) * 1000.0, 2)
+                    self.metrics = {
+                        "infer_ms": None,
+                        "align_ms": align_ms,
+                        "total_ms": total_ms,
+                        "fps": fps,
+                        "motion_score": motion_score,
+                    }
+                    return self._snapshot_locked(
+                        include_ref=False, include_now=True, reference_captured=False
+                    )
                 t_inf = time.perf_counter()
                 ref_encoded = self.engine.encode(aligned)
-                decision = compare(ref_encoded, ref_encoded)
                 infer_ms = round((time.perf_counter() - t_inf) * 1000.0, 2)
                 self.ref_grid = aligned.copy()
                 self.ref_encoded = ref_encoded
@@ -602,9 +688,11 @@ class StationState:
                     else f"Kart USB kamerası ({self._usb_device})"
                 )
                 self.ref_captured_at = time.time()
-                self.last_decision = decision
-                self.status = "ready"
-                self.message = "Referans kaydedildi. Kit referansla uyumlu."
+                self._reset_decision_confirm_locked()
+                self._clear_decision_locked(
+                    "reference_saved",
+                    "Referans kaydedildi. Yeni kararlı kare bekleniyor.",
+                )
                 total_ms = round((time.perf_counter() - t_start) * 1000.0, 2)
                 self.metrics = {
                     "infer_ms": infer_ms,
@@ -618,6 +706,7 @@ class StationState:
                 )
 
             if self.ref_encoded is None:
+                self._reset_decision_confirm_locked()
                 self._clear_decision_locked(
                     "no_reference",
                     "Altlık hizalandı. Doğru dizilişi kurup 'Referans Al' düğmesine basın.",
@@ -638,12 +727,9 @@ class StationState:
             infer_ms = round((time.perf_counter() - t_inf) * 1000.0, 2)
             total_ms = round((time.perf_counter() - t_start) * 1000.0, 2)
 
-            self.last_decision = decision
-            self.status = "ready"
-            self.message = (
-                "Kit referansla tamamen uyumlu."
-                if decision["ok"]
-                else f"{len(decision['actions'])} düzeltme adımı bulundu."
+            sig = (
+                tuple(c["state"] for c in decision["cells"]),
+                tuple(decision["actions"]),
             )
             self.metrics = {
                 "infer_ms": infer_ms,
@@ -652,6 +738,49 @@ class StationState:
                 "fps": fps,
                 "motion_score": motion_score,
             }
+            if sig == self._confirmed_sig:
+                self._candidate_sig = sig
+                self._candidate_streak = DECISION_CONFIRM_FRAMES
+                self.last_decision = decision
+                self.decision_ts = now_ts
+                self.status = "ready"
+                self.message = (
+                    "Kit referansla tamamen uyumlu."
+                    if decision["ok"]
+                    else f"{len(decision['actions'])} düzeltme adımı bulundu."
+                )
+                return self._snapshot_locked(include_ref=False, include_now=True)
+
+            if sig == self._candidate_sig:
+                self._candidate_streak += 1
+            else:
+                self._candidate_sig = sig
+                self._candidate_streak = 1
+
+            if self._candidate_streak >= DECISION_CONFIRM_FRAMES:
+                self._confirmed_sig = sig
+                self.last_decision = decision
+                self.decision_ts = now_ts
+                self.status = "ready"
+                self.message = (
+                    "Kit referansla tamamen uyumlu."
+                    if decision["ok"]
+                    else f"{len(decision['actions'])} düzeltme adımı bulundu."
+                )
+                return self._snapshot_locked(include_ref=False, include_now=True)
+
+            had_decision = self.last_decision is not None
+            self._confirmed_sig = None
+            if had_decision:
+                self._clear_decision_locked(
+                    "unstable",
+                    "Karar değişiyor — kararlı doğrulama bekleniyor.",
+                )
+            else:
+                self._clear_decision_locked(
+                    "stabilizing",
+                    "Yeni kararlı kare doğrulanıyor...",
+                )
             return self._snapshot_locked(include_ref=False, include_now=True)
 
     def start_usb(self, device: int | None = None) -> dict:
@@ -677,6 +806,10 @@ class StationState:
             self._usb_latest_frame = None
             self._usb_last_ok_ts = None
             self._usb_error = None
+            self._usb_frame_seq = 0
+            self._usb_consumed_seq = 0
+            self._usb_prev_sig = None
+            self._usb_identical_count = 0
             self._usb_stop_event.clear()
             self._usb_running = True
             self._usb_thread = threading.Thread(
@@ -707,7 +840,14 @@ class StationState:
                 break
             ok, frame = cap.read()
             if ok and frame is not None:
+                sig = frame[::8, ::8].tobytes()
                 with self._usb_lock:
+                    if self._usb_prev_sig == sig:
+                        self._usb_identical_count += 1
+                    else:
+                        self._usb_prev_sig = sig
+                        self._usb_identical_count = 0
+                    self._usb_frame_seq += 1
                     self._usb_latest_frame = frame
                     self._usb_last_ok_ts = time.monotonic()
                     self._usb_error = None
@@ -734,6 +874,10 @@ class StationState:
             self._usb_latest_frame = None
             self._usb_last_ok_ts = None
             self._usb_error = None
+            self._usb_frame_seq = 0
+            self._usb_consumed_seq = 0
+            self._usb_prev_sig = None
+            self._usb_identical_count = 0
 
         with self.lock:
             if self.mode == "usb":
@@ -753,34 +897,60 @@ class StationState:
             return self._snapshot_locked(include_ref=False, include_now=False)
 
     def step_usb(self, capture_ref: bool = False) -> dict:
+        now_ts = time.monotonic()
         with self._usb_lock:
             if not self._usb_running:
                 raise RuntimeError("Kart USB kamerası aktif değil.")
             err = self._usb_error
             last_ok_ts = self._usb_last_ok_ts
-            stale = (
+            seq = self._usb_frame_seq
+            consumed = self._usb_consumed_seq
+            identical_count = self._usb_identical_count
+            has_latest = self._usb_latest_frame is not None
+            stale_total = (
                 last_ok_ts is not None
-                and (time.monotonic() - last_ok_ts) > USB_FRAME_STALE_SECONDS
+                and (now_ts - last_ok_ts) > USB_FRAME_STALE_SECONDS
             )
-            frame = (
-                None
-                if (err or stale or self._usb_latest_frame is None)
-                else self._usb_latest_frame.copy()
+            frozen_identical = identical_count >= USB_FROZEN_IDENTICAL_FRAMES
+            is_new_frame = has_latest and seq > consumed
+            dup_stale = (
+                (not is_new_frame)
+                and last_ok_ts is not None
+                and (now_ts - last_ok_ts) > USB_DUPLICATE_STALE_SECONDS
             )
-        if frame is None:
+            frame = None
+            if not (err or stale_total or frozen_identical or dup_stale) and is_new_frame:
+                self._usb_consumed_seq = seq
+                frame = self._usb_latest_frame.copy()
+
+        if err or stale_total or frozen_identical or dup_stale or not has_latest:
             with self.lock:
                 self._reset_motion_locked()
                 self.now_grid = None
-                reason = (
-                    err
-                    or ("USB kameradan yeni kare alınamıyor." if stale else "USB kameradan ilk kare bekleniyor...")
-                )
+                if err:
+                    status = "no_markers"
+                    reason = err
+                elif frozen_identical:
+                    status = "stale_frame"
+                    reason = "USB kamera görüntüsü dondu (aynı kare tekrar ediyor)."
+                elif stale_total or dup_stale:
+                    status = "stale_frame"
+                    reason = "USB kameradan yeni kare alınamıyor."
+                else:
+                    status = "no_markers"
+                    reason = "USB kameradan ilk kare bekleniyor..."
                 self._clear_decision_locked(
-                    "no_markers",
+                    status,
                     f"{reason} Önceki karar temizlendi.",
                 )
                 self.metrics["infer_ms"] = None
                 return self._snapshot_locked(include_ref=False, include_now=False)
+
+        if frame is None:
+            with self.lock:
+                self._expire_stale_live_decision_locked(now_ts)
+                return self._snapshot_locked(include_ref=False, include_now=False)
+
         return self.process_camera_frame(frame, capture_ref=capture_ref)
 
     def shutdown(self) -> None:

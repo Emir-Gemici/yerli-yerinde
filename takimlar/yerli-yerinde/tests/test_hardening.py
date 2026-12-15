@@ -401,9 +401,14 @@ class AppSecurityChecks(unittest.TestCase):
         try:
             self._req("/api/mode", "POST", {"mode": "browser"})
             yerli_yerinde_app.align = lambda _f: ref_g.copy()
+            s0 = self.server.state.process_camera_frame(blank, capture_ref=True)
+            self.assertFalse(s0["reference_captured"])
+            self.assertEqual(s0["status"], "stabilizing")
+            self.assertIsNone(s0["decision"])
             s1 = self.server.state.process_camera_frame(blank, capture_ref=True)
             self.assertTrue(s1["reference_captured"])
-            self.assertTrue(s1["decision"]["ok"])
+            self.assertEqual(s1["status"], "reference_saved")
+            self.assertIsNone(s1["decision"])
 
             moving_g = np.clip(ref_g.astype(np.int16) - 80, 0, 255).astype(np.uint8)
             yerli_yerinde_app.align = lambda _f: moving_g
@@ -417,7 +422,12 @@ class AppSecurityChecks(unittest.TestCase):
             self.assertFalse(self.server.state.process_camera_frame(blank, capture_ref=True)["reference_captured"])
             s5 = self.server.state.process_camera_frame(blank, capture_ref=True)
             self.assertTrue(s5["reference_captured"])
-            self.assertTrue(s5["decision"]["ok"])
+            self.assertEqual(s5["status"], "reference_saved")
+            self.assertIsNone(s5["decision"])
+            s6 = self.server.state.process_camera_frame(blank, capture_ref=False)
+            self.assertIsNone(s6["decision"])
+            s7 = self.server.state.process_camera_frame(blank, capture_ref=False)
+            self.assertTrue(s7["decision"]["ok"])
 
             code, stopped = self._req("/api/browser/stop", "POST", {})
             self.assertEqual(code, 200)
@@ -441,6 +451,160 @@ class AppSecurityChecks(unittest.TestCase):
                 self.server.state._usb_running = False
         finally:
             yerli_yerinde_app.align = orig_align
+            self._req("/api/mode", "POST", {"mode": "demo"})
+
+    def test_live_false_ok_guards(self):
+        ref_ok, now_ok = demo("ok")
+        ref_w, now_w = demo("wrong")
+        blank = np.full((240, 320, 3), 240, dtype=np.uint8)
+        st = self.server.state
+        orig_align = yerli_yerinde_app.align
+        orig_compare = yerli_yerinde_app.compare
+        try:
+            # 1) Single-cell local motion clears decision
+            self._req("/api/mode", "POST", {"mode": "browser"})
+            yerli_yerinde_app.align = lambda _f: ref_ok.copy()
+            st.process_camera_frame(blank, capture_ref=False)
+            st.process_camera_frame(blank, capture_ref=False)
+            cap = st.process_camera_frame(blank, capture_ref=True)
+            self.assertEqual(cap["status"], "reference_saved")
+            self.assertIsNone(cap["decision"])
+
+            yerli_yerinde_app.align = lambda _f: now_ok.copy()
+            st.process_camera_frame(blank, capture_ref=False)
+            steady = st.process_camera_frame(blank, capture_ref=False)
+            self.assertTrue(steady["decision"]["ok"])
+
+            local_moved = now_ok.copy()
+            local_moved[36:156, 228:348] = np.clip(
+                local_moved[36:156, 228:348].astype(np.int16) - 65, 0, 255
+            ).astype(np.uint8)
+            yerli_yerinde_app.align = lambda _f: local_moved
+            s_local = st.process_camera_frame(blank, capture_ref=False)
+            self.assertEqual(s_local["status"], "moving")
+            self.assertIsNone(s_local["decision"])
+
+            # 2) Low-FPS settle cannot be bypassed after lighting/motion shift
+            with st.lock:
+                st.last_frame_ts -= 0.55
+            s_settle1 = st.process_camera_frame(blank, capture_ref=False)
+            self.assertEqual(s_settle1["status"], "moving")
+            self.assertIsNone(s_settle1["decision"])
+
+            # 3) Stale live decision expires on GET /api/state
+            yerli_yerinde_app.align = lambda _f: now_ok.copy()
+            for _ in range(4):
+                ok_s = st.process_camera_frame(blank, capture_ref=False)
+            self.assertTrue(ok_s["decision"]["ok"])
+            with st.lock:
+                st.decision_ts -= 2.5
+                st.last_frame_ts -= 2.5
+            code, expired = self._req("/api/state", "GET")
+            self.assertEqual(code, 200)
+            self.assertEqual(expired["status"], "stale_frame")
+            self.assertIsNone(expired["decision"])
+
+            # capture_reference() rejects stale live frame
+            with self.assertRaises(ValueError):
+                st.capture_reference()
+
+            # 4) 1-frame class flicker never flashes false OK
+            self._req("/api/mode", "POST", {"mode": "browser"})
+            yerli_yerinde_app.align = lambda _f: ref_w.copy()
+            st.process_camera_frame(blank, capture_ref=False)
+            st.process_camera_frame(blank, capture_ref=False)
+            st.process_camera_frame(blank, capture_ref=True)
+            yerli_yerinde_app.align = lambda _f: now_w.copy()
+            for _ in range(3):
+                st.process_camera_frame(blank, capture_ref=False)
+
+            dec_ok = orig_compare(st.engine.encode(ref_w), st.engine.encode(ref_w))
+            dec_bad = orig_compare(st.engine.encode(ref_w), st.engine.encode(now_w))
+            seq = [dec_ok, dec_bad, dec_ok, dec_bad]
+            pos = {"i": 0}
+            yerli_yerinde_app.compare = lambda _r, _n: seq[pos.__setitem__("i", pos["i"] + 1) or (pos["i"] - 1)]
+            for _ in seq:
+                snap = st.process_camera_frame(blank, capture_ref=False)
+                self.assertFalse(bool((snap.get("decision") or {}).get("ok")))
+            yerli_yerinde_app.compare = orig_compare
+
+            # 5) USB unconsumed duplicate (>1.2s) and frozen identical frames clear decision
+            self._req("/api/mode", "POST", {"mode": "usb"})
+            yerli_yerinde_app.align = lambda _f: ref_ok.copy()
+            with st._usb_lock:
+                st._usb_running = True
+                st._usb_error = None
+                st._usb_latest_frame = blank.copy()
+                st._usb_last_ok_ts = yerli_yerinde_app.time.monotonic()
+                st._usb_frame_seq = 1
+                st._usb_consumed_seq = 0
+                st._usb_identical_count = 0
+            st.step_usb(capture_ref=False)
+            with st._usb_lock:
+                st._usb_frame_seq += 1
+                st._usb_last_ok_ts = yerli_yerinde_app.time.monotonic()
+            s_usb_ref = st.step_usb(capture_ref=True)
+            self.assertTrue(s_usb_ref["reference_captured"])
+            for _ in range(2):
+                with st._usb_lock:
+                    st._usb_frame_seq += 1
+                    st._usb_last_ok_ts = yerli_yerinde_app.time.monotonic()
+                s_usb_ok = st.step_usb(capture_ref=False)
+            self.assertTrue(s_usb_ok["decision"]["ok"])
+
+            with st._usb_lock:
+                st._usb_last_ok_ts = yerli_yerinde_app.time.monotonic() - 1.4
+            s_dup = st.step_usb(capture_ref=False)
+            self.assertEqual(s_dup["status"], "stale_frame")
+            self.assertIsNone(s_dup["decision"])
+
+            with st._usb_lock:
+                st._usb_frame_seq += 1
+                st._usb_last_ok_ts = yerli_yerinde_app.time.monotonic()
+                st._usb_identical_count = yerli_yerinde_app.USB_FROZEN_IDENTICAL_FRAMES
+            s_frz = st.step_usb(capture_ref=False)
+            self.assertEqual(s_frz["status"], "stale_frame")
+            self.assertIsNone(s_frz["decision"])
+            with st._usb_lock:
+                st._usb_running = False
+
+            # 6) Confirm gap (>2s) resets streak, action signature change requires re-confirm, and red->green recovers
+            self._req("/api/mode", "POST", {"mode": "browser"})
+            yerli_yerinde_app.align = lambda _f: ref_w.copy()
+            st.process_camera_frame(blank, capture_ref=False)
+            self.assertTrue(st.process_camera_frame(blank, capture_ref=True)["reference_captured"])
+            g1 = st.process_camera_frame(blank, capture_ref=False)
+            self.assertIsNone(g1["decision"])
+            with st.lock:
+                st.last_frame_ts -= 2.5
+            g2 = st.process_camera_frame(blank, capture_ref=False)
+            self.assertIsNone(g2["decision"])
+            g3 = st.process_camera_frame(blank, capture_ref=False)
+            self.assertTrue(g3["decision"]["ok"])
+
+            cells_2w = [
+                {"slot": f"{r}{c}", "state": ("wrong" if f"{r}{c}" in ("A1", "A2") else "ok"), "distance": 0.5}
+                for r in "ABC" for c in "1234"
+            ]
+            dec_cmp = {"cells": cells_2w, "actions": ["A1 parçasını referansla karşılaştırın.", "A2 parçasını referansla karşılaştırın."], "ok": False}
+            dec_swp = {"cells": cells_2w, "actions": ["A1 ile A2 parçalarının yerini değiştirin."], "ok": False}
+            yerli_yerinde_app.compare = lambda _r, _n: dec_cmp
+            st.process_camera_frame(blank, capture_ref=False)
+            self.assertEqual(st.process_camera_frame(blank, capture_ref=False)["status"], "ready")
+            yerli_yerinde_app.compare = lambda _r, _n: dec_swp
+            s_act_chg = st.process_camera_frame(blank, capture_ref=False)
+            self.assertEqual(s_act_chg["status"], "unstable")
+            self.assertIsNone(s_act_chg["decision"])
+            s_act_ok = st.process_camera_frame(blank, capture_ref=False)
+            self.assertEqual(s_act_ok["status"], "ready")
+            self.assertEqual(s_act_ok["decision"]["actions"], dec_swp["actions"])
+            yerli_yerinde_app.compare = orig_compare
+            for _ in range(3):
+                s_rec_green = st.process_camera_frame(blank, capture_ref=False)
+            self.assertTrue(s_rec_green["decision"]["ok"])
+        finally:
+            yerli_yerinde_app.align = orig_align
+            yerli_yerinde_app.compare = orig_compare
             self._req("/api/mode", "POST", {"mode": "demo"})
 
 

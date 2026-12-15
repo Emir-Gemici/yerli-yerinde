@@ -139,8 +139,14 @@ class HttpChecks(unittest.TestCase):
         ref, now = demo("mixed")
         self.api("mode", {"mode":"browser"})
         self.assertIsNone(self.api("frame", frame(ref))["decision"])
-        self.assertTrue(self.api("frame?capture_ref=1", frame(ref))["decision"]["ok"])
-        for _ in range(4):
+        cap = self.api("frame?capture_ref=1", frame(ref))
+        self.assertTrue(cap["reference_captured"])
+        self.assertEqual(cap["status"], "reference_saved")
+        self.assertIsNone(cap["decision"])
+        for _ in range(2):
+            ok_state = self.api("frame", frame(ref))
+        self.assertTrue(ok_state["decision"]["ok"])
+        for _ in range(5):
             state = self.api("frame", frame(now))
         self.assertEqual(len(state["decision"]["actions"]), 3)
         lost = self.api("frame", np.zeros_like(now))
