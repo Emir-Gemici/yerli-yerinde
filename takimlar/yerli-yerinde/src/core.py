@@ -102,6 +102,16 @@ class Code:
     features: np.ndarray
 
 
+def _tidl_ready():
+    if not any((ROOT/"model"/"artifacts").glob("*tidl_net.bin")):
+        return False
+    try:
+        import onnxruntime as ort
+    except ImportError:
+        return False
+    return "TIDLExecutionProvider" in ort.get_available_providers()
+
+
 class Engine:
     def __init__(self, backend="auto", *, model=None):
         if backend not in ("auto", "opencv", "cpu", "tidl"):
@@ -109,7 +119,7 @@ class Engine:
         self.lock = threading.Lock()
         if model is not None and backend not in ("opencv", "cpu"):
             raise ValueError("Özel model denemesi için opencv motoru gerekli.")
-        if backend == "tidl" or (backend == "auto" and any((ROOT/"model"/"artifacts").glob("*tidl_net.bin"))):
+        if backend == "tidl" or (backend == "auto" and _tidl_ready()):
             from tidl import Tidl
             self.accelerator = Tidl()
             self.name = "TIDL EP"

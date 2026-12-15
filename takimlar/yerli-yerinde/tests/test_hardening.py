@@ -26,7 +26,7 @@ import bench  # noqa: E402
 import compile_tidl  # noqa: E402
 from core import Engine, MARKERS, demo, read_bgr  # noqa: E402
 import evaluate  # noqa: E402
-from tidl import Tidl  # noqa: E402
+from tidl import Tidl, artifact_checksums  # noqa: E402
 
 
 def make_photo(grid, skew=True):
@@ -74,6 +74,28 @@ class TidlChecks(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 Engine("tidl")
             self.assertEqual(Engine("auto").name, "OpenCV CPU")
+        else:
+            meta_path = ROOT / "model" / "artifacts" / "compile_meta.json"
+            self.assertTrue(meta_path.is_file())
+            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+            model_sha = hashlib.sha256((ROOT / "model" / "yerli-yerinde.onnx").read_bytes()).hexdigest()
+            self.assertEqual(meta.get("model_sha256"), model_sha)
+            self.assertEqual(meta.get("preprocessing"), "1 - normalized RGB")
+
+            # Without TIDLExecutionProvider, auto must fall back to OpenCV CPU while explicit tidl fails closed.
+            fake_cpu_ort = types.ModuleType("onnxruntime")
+            fake_cpu_ort.get_available_providers = lambda: ["CPUExecutionProvider"]
+            prev_ort = sys.modules.get("onnxruntime")
+            sys.modules["onnxruntime"] = fake_cpu_ort
+            try:
+                self.assertEqual(Engine("auto").name, "OpenCV CPU")
+                with self.assertRaises(RuntimeError):
+                    Engine("tidl")
+            finally:
+                if prev_ort is None:
+                    sys.modules.pop("onnxruntime", None)
+                else:
+                    sys.modules["onnxruntime"] = prev_ort
 
     def test_meta_and_provider_enforcement(self):
         model_path = ROOT / "model" / "yerli-yerinde.onnx"
@@ -104,9 +126,12 @@ class TidlChecks(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 Tidl(artifacts_dir=art)
 
+            for name in ("1_tidl_io_1.bin", "allowedNode.txt", "onnxrtMetaData.txt"):
+                (art / name).write_bytes(b"stub")
             # Valid metadata, test onnxruntime variants
             (art / "compile_meta.json").write_text(
-                json.dumps({"model_sha256": model_sha, "preprocessing": "1 - normalized RGB"}),
+                json.dumps({"model_sha256": model_sha, "preprocessing": "1 - normalized RGB",
+                            "subgraphs": 1, "artifact_sha256": artifact_checksums(art)}),
                 encoding="utf-8",
             )
             fake_ort = types.ModuleType("onnxruntime")
@@ -178,11 +203,42 @@ class TidlChecks(unittest.TestCase):
                     runner.run(np.zeros((1, 3, 64, 64), dtype=np.float32))
                 with self.assertRaises(ValueError):
                     runner.run(np.full((1, 3, 192, 256), np.nan, dtype=np.float32))
+
+                if any((ROOT / "model" / "artifacts").glob("*tidl_net.bin")):
+                    class _DefaultArtSession(_GoodSession):
+                        def __init__(self, model, sess_options=None, providers=None, provider_options=None):
+                            assert providers[0] == "TIDLExecutionProvider"
+                            assert provider_options[0]["artifacts_folder"] == str(ROOT / "model" / "artifacts")
+
+                    fake_ort.InferenceSession = _DefaultArtSession
+                    self.assertEqual(Engine("auto").name, "TIDL EP")
             finally:
                 if prev_ort is None:
                     sys.modules.pop("onnxruntime", None)
                 else:
                     sys.modules["onnxruntime"] = prev_ort
+
+
+    def test_compiled_bundle_has_matching_files(self):
+        bundle = ROOT / "model" / "artifacts"
+        meta = json.loads((bundle / "compile_meta.json").read_text(encoding="utf-8"))
+        self.assertEqual(meta["artifact_sha256"], artifact_checksums(bundle))
+        self.assertEqual(meta["subgraphs"], 1)
+        self.assertEqual(meta["tensor_bits"], 16)
+        self.assertEqual((bundle / "allowedNode.txt").read_text().split(),
+                         ["1", "16"] + [str(i) for i in range(16)])
+
+    def test_mixed_or_incomplete_bundle_fails_before_provider_load(self):
+        with _temp_dir() as tmp:
+            art = Path(tmp) / "mixed"
+            shutil.copytree(ROOT / "model" / "artifacts", art)
+            net = next(art.glob("*tidl_net.bin"))
+            net.write_bytes(b"invalid")
+            with self.assertRaisesRegex(RuntimeError, "özeti"):
+                Tidl(artifacts_dir=art)
+            next(art.glob("*tidl_io_1.bin")).unlink()
+            with self.assertRaisesRegex(RuntimeError, "eksik"):
+                Tidl(artifacts_dir=art)
 
 
 class CompileTidlChecks(unittest.TestCase):

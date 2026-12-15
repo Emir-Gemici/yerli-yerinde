@@ -23,6 +23,22 @@ OUTPUT_SHAPE = (1, 32, 3, 4)
 PROVIDER = "TIDLExecutionProvider"
 
 
+def artifact_checksums(directory: Path) -> dict[str, str]:
+    """TI çalışma zamanına verilen dosyaları aynı derlemeye bağla."""
+    nets = sorted(directory.glob("*tidl_net.bin"))
+    if not nets:
+        raise RuntimeError("TIDL ağ dosyası bulunamadı.")
+    paths = [directory / "allowedNode.txt", directory / "onnxrtMetaData.txt"]
+    for net in nets:
+        paths.extend((net, net.with_name(net.name.removesuffix("net.bin") + "io_1.bin")))
+    result = {}
+    for item in paths:
+        if item.is_symlink() or not item.is_file() or not item.stat().st_size:
+            raise RuntimeError(f"TIDL çalışma dosyası eksik veya geçersiz: {item.name}")
+        result[item.name] = hashlib.sha256(item.read_bytes()).hexdigest()
+    return result
+
+
 class Tidl:
     """Derlenmiş Yerli Yerinde modelini AM67A/J722S C7x+MMA üzerinde TIDLExecutionProvider ile çalıştırır."""
 
@@ -60,6 +76,9 @@ class Tidl:
         if (meta.get("model_sha256") != hashlib.sha256(self.model_path.read_bytes()).hexdigest()
                 or meta.get("preprocessing") != "1 - normalized RGB"):
             raise RuntimeError("TIDL dosyaları güncel ONNX modeliyle eşleşmiyor. Yeniden derleyin.")
+        if (meta.get("subgraphs") != len(net_bins)
+                or meta.get("artifact_sha256") != artifact_checksums(self.artifacts_dir)):
+            raise RuntimeError("TIDL derleme dosyalarının özeti eşleşmiyor. Aynı derlemeyi bütünüyle kopyalayın.")
         try:
             import onnxruntime as ort
         except ImportError as exc:

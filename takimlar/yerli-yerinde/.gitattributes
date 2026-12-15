@@ -2,6 +2,8 @@
 *.sh text eol=lf
 *.cmd -text diff whitespace=cr-at-eol
 *.onnx binary
+*.bin binary
+model/artifacts/*.txt -text
 *.jpg binary
 *.png binary
 *.pdf binary

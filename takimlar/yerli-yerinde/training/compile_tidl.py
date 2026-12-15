@@ -8,11 +8,13 @@ Kalibrasyon verisi yalnızca training/shapes.py içindeki prosedürel specimen(s
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
-import hashlib
+import shutil
 import sys
+import tempfile
 
 import cv2
 import numpy as np
@@ -181,29 +183,45 @@ def compile_model(args: argparse.Namespace) -> int:
 
     print(
         f"TIDL 11.0 (AM67A/J722S) derlemesi başlıyor: model={model_path.name}, "
-        f"tensor_bits={args.tensor_bits}, frames={args.frames}, artifacts={artifacts_dir}",
+        f"tensor_bits={args.tensor_bits}, accuracy_level={args.accuracy_level}, "
+        f"frames={args.frames}, artifacts={artifacts_dir}",
         flush=True,
     )
-    session = ort.InferenceSession(
-        str(model_path),
-        sess_options=sess_options,
-        providers=[COMPILATION_PROVIDER, "CPUExecutionProvider"],
-        provider_options=[compile_options, {}],
-    )
-    active = list(session.get_providers())
-    if hasattr(session, "disable_fallback"):
-        session.disable_fallback()
-    if COMPILATION_PROVIDER not in active:
-        raise RuntimeError(
-            f"{COMPILATION_PROVIDER} oturuma bağlanamadı (etkin: {active})."
-        )
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        compile_model_path = model_path
+        try:
+            import onnx
+            from onnx import shape_inference
 
-    for idx, board in enumerate(boards):
-        out = session.run([OUTPUT_NAME], {INPUT_NAME: board})[0]
-        if out.shape != OUTPUT_SHAPE or not np.isfinite(out).all():
+            loaded = onnx.load(str(model_path))
+            if not loaded.graph.value_info:
+                inferred_path = Path(tmp_dir) / model_path.name
+                shape_inference.infer_shapes_path(str(model_path), str(inferred_path))
+                compile_model_path = inferred_path
+        except ImportError:
+            pass
+
+        session = ort.InferenceSession(
+            str(compile_model_path),
+            sess_options=sess_options,
+            providers=[COMPILATION_PROVIDER, "CPUExecutionProvider"],
+            provider_options=[compile_options, {}],
+        )
+        active = list(session.get_providers())
+        if hasattr(session, "disable_fallback"):
+            session.disable_fallback()
+        # TI onnxruntime-tidl 1.15.0 derleme oturumunda get_providers() içinde TIDLExecutionProvider döndürür.
+        if COMPILATION_PROVIDER not in active and "TIDLExecutionProvider" not in active:
             raise RuntimeError(
-                f"Kalibrasyon adımı {idx} beklenmeyen çıktı döndürdü: {out.shape}"
+                f"{COMPILATION_PROVIDER} oturuma bağlanamadı (etkin: {active})."
             )
+
+        for idx, board in enumerate(boards):
+            out = session.run([OUTPUT_NAME], {INPUT_NAME: board})[0]
+            if out.shape != OUTPUT_SHAPE or not np.isfinite(out).all():
+                raise RuntimeError(
+                    f"Kalibrasyon adımı {idx} beklenmeyen çıktı döndürdü: {out.shape}"
+                )
 
     net_bins = sorted(artifacts_dir.glob("*tidl_net.bin"))
     if not net_bins:
@@ -212,7 +230,11 @@ def compile_model(args: argparse.Namespace) -> int:
             "debug_level=1 ile yeniden deneyin ve derleme günlüğünü inceleyin."
         )
 
+    sys.path.insert(0, str(ROOT / "src"))
+    from tidl import artifact_checksums
+
     meta = {
+        "artifact_sha256": artifact_checksums(artifacts_dir),
         "model_sha256": hashlib.sha256(model_path.read_bytes()).hexdigest(),
         "preprocessing": "1 - normalized RGB",
         "c7x_firmware_version": "11_00_00_00",
@@ -232,6 +254,9 @@ def compile_model(args: argparse.Namespace) -> int:
     (artifacts_dir / "compile_meta.json").write_text(
         json.dumps(meta, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
     )
+    temp_dir = artifacts_dir / "tempDir"
+    if not getattr(args, "keep_temp", False) and temp_dir.is_dir():
+        shutil.rmtree(temp_dir)
 
     print(
         f"TIDL derlemesi tamamlandı: {len(net_bins)} alt grafik (*tidl_net.bin), "
@@ -259,16 +284,21 @@ def main(argv: list[str] | None = None) -> int:
         "--tidl-tools-path", default=None, help="TIDL_TOOLS_PATH klasörü (boşsa ortam değişkeni)"
     )
     parser.add_argument("--frames", type=int, default=50, help="Kalibrasyon kare sayısı")
-    parser.add_argument("--iterations", type=int, default=50, help="Kalibrasyon yineleme sayısı")
+    parser.add_argument("--iterations", type=int, default=1, help="Kalibrasyon yineleme sayısı")
     parser.add_argument(
-        "--tensor-bits", type=int, choices=(8, 16), default=8, help="Kuantalama bit genişliği (8 veya 16)"
+        "--tensor-bits", type=int, choices=(8, 16), default=16, help="Kuantalama bit genişliği (8 veya 16)"
     )
     parser.add_argument(
-        "--accuracy-level", type=int, choices=(0, 1), default=1, help="TIDL doğruluk düzeyi (0 veya 1)"
+        "--accuracy-level", type=int, choices=(0, 1), default=0, help="TIDL doğruluk düzeyi (0 veya 1)"
     )
     parser.add_argument("--empty-prob", type=float, default=0.25, help="Kalibrasyonda boş beyaz göz oranı")
     parser.add_argument("--seed", type=int, default=2026, help="Kalibrasyon tohumu")
     parser.add_argument("--debug-level", type=int, default=0, help="TIDL günlük düzeyi")
+    parser.add_argument(
+        "--keep-temp",
+        action="store_true",
+        help="Derleme sonrası tempDir ara dosyalarını silmeden sakla",
+    )
     parser.add_argument(
         "--dry-run",
         action="store_true",
