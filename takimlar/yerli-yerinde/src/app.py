@@ -956,12 +956,35 @@ class YerliYerindeHandler(BaseHTTPRequestHandler):
             status=HTTPStatus.FORBIDDEN,
         )
 
+    def _discard_rejected_post(self) -> None:
+        # On Windows a close with unread data can reset TCP before the client
+        # sees the 403. Discard at most one small JSON request, without parsing
+        # it or extending the deadline when the sender delivers more bytes.
+        try:
+            remaining = int(self.headers.get("Content-Length", "0"))
+            if not 0 < remaining <= 65536:
+                return
+            deadline = time.monotonic() + 0.1
+            while remaining:
+                timeout = deadline - time.monotonic()
+                if timeout <= 0:
+                    break
+                self.connection.settimeout(timeout)
+                data = self.rfile.read1(remaining)
+                if not data:
+                    break
+                remaining -= len(data)
+        except (ValueError, OSError):
+            return
+
     def do_POST(self) -> None:
         if not self._check_post_origin():
+            self.close_connection = True
             self._send_json(
                 {"error": "Farklı kaynaklı (cross-origin) POST isteği reddedildi."},
                 status=HTTPStatus.FORBIDDEN,
             )
+            self._discard_rejected_post()
             return
 
         parsed = urlparse(self.path)

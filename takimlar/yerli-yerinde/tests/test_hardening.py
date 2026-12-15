@@ -10,6 +10,7 @@ import tempfile
 import threading
 import types
 import unittest
+from unittest.mock import Mock, patch
 import urllib.error
 import urllib.request
 import uuid
@@ -342,6 +343,23 @@ class AppSecurityChecks(unittest.TestCase):
     def test_loopback_only_bind(self):
         with self.assertRaises(ValueError):
             yerli_yerinde_app.create_server(host="0.0.0.0", port=0)
+
+    def test_rejected_post_finishes_with_bounded_reads(self):
+        discard = yerli_yerinde_app.YerliYerindeHandler._discard_rejected_post
+        handler = Mock()
+        for size in ("-1", "0", "65537", "invalid"):
+            handler.headers = {"Content-Length": size}
+            discard(handler)
+        handler.rfile.read1.assert_not_called()
+
+        handler.headers = {"Content-Length": "10"}
+        handler.rfile.read1.side_effect = [b"ab", b"cd"]
+        with patch.object(yerli_yerinde_app.time, "monotonic", side_effect=[0, 0, .04, .11]):
+            discard(handler)
+        self.assertEqual([c.args[0] for c in handler.rfile.read1.call_args_list], [10, 8])
+        self.assertAlmostEqual(handler.connection.settimeout.call_args.args[0], .06)
+        handler.rfile.read1.side_effect = TimeoutError
+        discard(handler)
 
     def test_origin_ssh_tunnel_dns_rebinding_and_options(self):
         for bad in [
