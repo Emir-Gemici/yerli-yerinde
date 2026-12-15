@@ -103,6 +103,22 @@ Kalibrasyon ve ölçüm varsayılan olarak teslim edilen `model/yerli-yerinde.on
 
 Aynı tohum ve eğitim komutuyla 3.600 adım bir kez daha çalıştırıldı. CUDA üzerinde ortaya çıkan dosyanın SHA256 özeti farklıydı. Aynı 0,20 eşiğiyle 281/288 tam eşleşme ve %99,17 hata makro F1 ölçüldü. Bu nedenle yarışmada ağı baştan eğitmeden paket içindeki sabit ağırlıkları kullanın.
 
+## Aynı sınıftan farklı parçalar
+
+Bir kiti belirli bir örnekle karşılaştırmakla bir sınıfın tüm örneklerini eşdeğer kabul etmek farklı ölçütlerdir. İkinci durumu sınamak için [ek deney](../tests/farkli_kare.py) hazırlandı. Bu deneye ait 72 bileşim, 288 çiftlik ana ölçüme katılmadı. Kaynak havuzu ortaktır.
+
+- Gray3 test havuzundan her sınıf için 360 benzersiz piksel dizisi ayrılır. Bir fotoğraf bu ek deneyde en fazla bir kez kullanılır.
+- Her kitte altı dolu göz ve altı boş göz vardır. Referansta her sınıftan iki parça yer alır. Aynı sınıfı gösteren iki farklı fotoğraf, görünümleri farklı olsa bile doğru eş kabul edilir.
+- [Deney sonucunda](olcum-pc/farkli-kare.json) hata makro F1 değeri %72,95 oldu. Hatalı 54 kitin hepsi uyarı aldı. Sağlam 18 kitin tamamında en az bir yanlış alarm çıktı. Bir kit için bile 12 gözün tümü doğru sınıflandırılamadı.
+
+Bu nedenle bir gözde farklı kasa veya boyutları kabul eden bir üretim hattında her çeşidi aynı referansla denetlemeyin. Önce ayrı referanslar alın ve [saha protokolüyle](SAHA.md) gerçek alarm oranını ölçün. Bu deneme yalnızca görsel eşleştirme sınırını gösterir. Bileşenin elektriksel değerini belirlemez.
+
+Çalıştırmak için yukarıda bağlantısı verilen Gray3 arşivini kullanın.
+
+```bash
+python3 tests/farkli_kare.py /veri/Gray3.zip
+```
+
 ## Saha sınırları
 
 Bir gözde bir parça, mat açık zemin ve göz sınırından uzakta parça yerleşimi beklenir. Aynı kasadaki iki bileşenin elektriksel değerini veya iç arızasını tanımaz. Benzer renk ve şekiller, yansıma, saydam nesneler ve üst üste parçalar hata oluşturabilir. Görsel karar operatöre öneridir. [Saha ölçümü](SAHA.md) için yeni ve kişisel veri içermeyen çekimler kullanın.

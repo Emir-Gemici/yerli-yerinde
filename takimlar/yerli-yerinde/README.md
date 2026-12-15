@@ -98,6 +98,8 @@ Eşit sayıda parça bulunan iki farklı dizilimi ayırt etmek için ağ hem dol
 
 **Yeni görüntülerle sınama** · Model ve karar eşiği sabitlendikten sonra farklı tohumlarla üretilen [120 zor çiftte](docs/olcum-pc/ayri-test.json) çözünürlük yarıya indirildi, sert gölge ve JPEG sıkıştırması uygulandı. Hata makro F1 %98,04 oldu. 113 kitin tüm gözleri doğru sınıflandı. Hatalı 90 kitin 2’si kaçtı ve sağlam 30 kitin 3’ünde yanlış alarm oluştu. Bu sınama da yapay görüntülerle yapıldı.
 
+**Kullanım sınırı** · Tek örnek görsel eşleşmesi, farklı kasa ve boyutları aynı parça sayan bir sınıf denetimi için yetersiz kaldı. [72 çiftlik ek deneyde](docs/DENEY.md#aynı-sınıftan-farklı-parçalar) bu kuralla sağlam sayılan 18 kitin hepsi uyarı aldı.
+
 [Ölçüm dosyası](docs/olcum-pc/sonuc.json) · [Her örneğin tahmini](docs/olcum-pc/ayrinti.json) · [İki koşuyu doğrulama](docs/O1.md#iki-çalıştırma-arasındaki-farkı-bulma) · [Veri ayrımı, deneyi tekrarlama ve sınırlar](docs/DENEY.md)
 
 ## Demo videosu
