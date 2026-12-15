@@ -6,6 +6,8 @@ Yerli Yerinde, 12 gözlü bir montaj kitini tek bir doğru örnekle karşılaşt
 
 > **Hızlı deneme** · ZIP dosyasının tamamını çıkarın. `takimlar/yerli-yerinde` klasörünü açın. Windows’ta [Yerli-Yerinde-Baslat.cmd](Yerli-Yerinde-Baslat.cmd) dosyasını çalıştırın. Diğer sistemlerde bağımlılıkları kurup `python3 baslat.py` çalıştırın. **Yer Değişimi** senaryosunu seçin. Ardından **Yer Değiştir** aracıyla A2 ve B3’e dokunun. Her adımda model değişen görüntüyü yeniden işler. Prova için kamera gerekmez.
 
+**Üçlü karışıklığı deneyin.** Doğru senaryosundan başlayıp Yer Değiştir aracıyla önce A1 ve A2’yi, ardından A2 ve A3’ü değiştirin. Üç parça yanlış yerde kalır. Ekrandaki iki öneriyi sırayla uygulayın. Model her adımdan sonra tekrar kontrol eder. [330 düzenin sınanması ve sınırlar](docs/DONGU.md)
+
 ![Karışık prova senaryosunda A2 eksik, B3 yanlış ve C2 fazla](docs/prova.png)
 
 ## Problem ve kullanım senaryosu

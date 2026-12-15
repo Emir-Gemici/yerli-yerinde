@@ -138,28 +138,65 @@ class Engine:
         return Code(data[:, 0].copy() > 0, unit)
 
 
-def reciprocal_swaps(dist, present, seen):
-    """Find mutually preferred reciprocal exchanges, even for similar items.
+def permutation_cycles(dist, present, seen):
+    """Find closed permutation cycles (k >= 2) of uniquely, clearly matched occupied slots.
 
-    Reject ambiguous matches. Each cross-match must beat *every* competing
-    candidate in its row and column, not just the item in the original slot.
+    Each directed edge a -> b means reference slot a's part is currently in slot b.
+    Every edge must be the unique mutual argmin in both row and column across all
+    occupied slots, with low distance and clear margin over every competing candidate.
+    Cycles are rotated to start at their alphabetically smallest slot and sorted by it.
     """
+    n = len(present)
+    if n < 2:
+        return []
     valid = present[:, None] & seen[None, :]
     costs = np.where(valid, dist, np.inf)
     row = costs.argmin(axis=1)
     col = costs.argmin(axis=0)
     row_next = np.partition(costs, 1, axis=1)[:, 1]
     col_next = np.partition(costs, 1, axis=0)[1, :]
-    for i, j in enumerate(row):
-        if i >= j or row[j] != i or col[j] != i or col[i] != j:
+    nxt = {}
+    for a in range(n):
+        if not (present[a] and seen[a]):
             continue
-        if not (valid[i, j] and valid[j, i]):
+        b = int(row[a])
+        if b == a or not (present[b] and seen[b]) or col[b] != a or not valid[a, b]:
             continue
-        def precise(a, b):
-            d = costs[a, b]
-            return d <= .08 and 3*d + .03 < min(row_next[a], col_next[b])
-        if precise(i, j) and precise(j, i):
-            yield i, int(j)
+        d = float(costs[a, b])
+        if d <= .08 and 3 * d + .03 < float(min(row_next[a], col_next[b])):
+            nxt[a] = b
+    cycles = []
+    visited = set()
+    for start in sorted(nxt):
+        if start in visited:
+            continue
+        path = []
+        pos = {}
+        cur = start
+        while cur in nxt and cur not in visited and cur not in pos:
+            pos[cur] = len(path)
+            path.append(cur)
+            cur = nxt[cur]
+        if cur in pos:
+            cycle = path[pos[cur]:]
+            if len(cycle) >= 2:
+                first = min(range(len(cycle)), key=lambda idx: cycle[idx])
+                cycles.append(tuple(cycle[first:] + cycle[:first]))
+        visited.update(path)
+    cycles.sort(key=lambda cycle: cycle[0])
+    return cycles
+
+
+def cycle_swaps(cycle):
+    """Return k-1 ordered slot swaps that resolve cycle c0 -> c1 -> ... -> c_{k-1} -> c0."""
+    return [(cycle[i], cycle[i + 1]) for i in range(len(cycle) - 1)]
+
+
+def reciprocal_swaps(dist, present, seen):
+    """Yield mutually preferred 2-slot exchanges (compatibility wrapper over permutation_cycles)."""
+    for cycle in permutation_cycles(dist, present, seen):
+        if len(cycle) == 2:
+            yield cycle[0], cycle[1]
 
 
 def classify(ref, now, threshold=THRESHOLD):
@@ -167,8 +204,8 @@ def classify(ref, now, threshold=THRESHOLD):
     present, seen = ref.occupied, now.occupied
     labels = np.select([present & ~seen, ~present & seen,
                         present & seen & (distances.diagonal() > threshold)], [1, 2, 3], default=0)
-    for i, j in reciprocal_swaps(distances, present, seen):
-        labels[[i, j]] = 3
+    for cycle in permutation_cycles(distances, present, seen):
+        labels[list(cycle)] = 3
     return labels, distances
 
 
@@ -178,9 +215,10 @@ def compare(ref, now):
              for i, (slot, label) in enumerate(zip(GRID, labels))]
     actions = []
     done = set()
-    for i, j in reciprocal_swaps(dist, ref.occupied, now.occupied):
-        actions.append(f"{GRID[i]} ile {GRID[j]} parçalarının yerini değiştirin.")
-        done.update((i, j))
+    for cycle in permutation_cycles(dist, ref.occupied, now.occupied):
+        for a, b in cycle_swaps(cycle):
+            actions.append(f"{GRID[a]} ile {GRID[b]} parçalarının yerini değiştirin.")
+        done.update(cycle)
     # Only propose a swap or a relocation if both assignments are unambiguous.
     def match(i, j):
         candidates = np.flatnonzero((dist[i] <= THRESHOLD) & now.occupied & (labels != 0))
