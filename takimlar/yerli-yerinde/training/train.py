@@ -25,7 +25,9 @@ def encoder():
         layers.extend([nn.Conv2d(channels, out, kernel, stride, kernel // 2, bias=False),
                        nn.BatchNorm2d(out), nn.ReLU()])
         channels = out
-    layers.extend([nn.AvgPool2d(8, 8), nn.Conv2d(80, 32, 1)])
+    # 3x AvgPool2d(2, 2) is mathematically identical to AvgPool2d(8, 8) and compiles
+    # into 1 single C7x+MMA subgraph under TI AM67A TIDL 11.0 allowlisting.
+    layers.extend([nn.AvgPool2d(2, 2), nn.AvgPool2d(2, 2), nn.AvgPool2d(2, 2), nn.Conv2d(80, 32, 1)])
     return nn.Sequential(*layers)
 
 
@@ -33,8 +35,10 @@ def export(net, target):
     net = net.cpu().eval()
     x = torch.rand(1, 3, 192, 256)
     if importlib.util.find_spec("onnx") is not None:
+        import onnx
         torch.onnx.export(net, x, target, input_names=["rgb"], output_names=["slots"],
                           opset_version=12, dynamo=False)
+        onnx.shape_inference.infer_shapes_path(str(target), str(target))
     else:
         # PyTorch 2.11's built-in TorchScript serializer can export these standard ops
         # offline, without the optional Python ONNX package or any custom operators.

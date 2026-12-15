@@ -64,7 +64,7 @@ Ayrıntılı canlı kullanım ve SSH tüneli için [docs/CANLI.md](docs/CANLI.md
 ## Model
 
 - **Mimari:** Sıfırdan eğitilmiş kompakt tam evrişimli (fully convolutional) gömme ağı ([training/train.py](training/train.py)). Üç adet `stride=2` evrişim bloğu (`3→16`, `16→24`, `24→32`, `3×3`), üç adet `stride=1` blok (`32→48` `3×3`, `48→64` `1×1`, `64→80` `1×1`, her birinde `BatchNorm2d + ReLU`), ardından `AvgPool2d(8, 8)` ve `Conv2d(80→32, 1×1)`. Toplam **35.936 parametre**. Sabit girdi `rgb` (`float32`, `[0..1]`, 1 − beyaz dengeli RGB, NCHW `1×3×192×256`), sabit çıktı `slots` (`float32`, `1×32×3×4`: kanal 0 doluluk lojiti, kanallar 1..31 CPU tarafında birim uzunluğa getirilen parça vektörü). Dinamik şekil ve özel operatör yoktur.
-- **Model biçimi:** Statik ONNX (`opset 12`, PyTorch↔OpenCV en büyük mutlak hata `5.72e-6`). Opsiyonel TIDL 11.0 (AM67A / J722S) derlemesi için [training/compile_tidl.py](training/compile_tidl.py) sağlanmıştır.
+- **Model biçimi:** Statik ONNX (`opset 12`). İlk dışa aktarımda PyTorch ve OpenCV arasındaki en büyük mutlak fark `5.72e-6` oldu. 8×8 ortalama havuzlama, aynı ağırlıklarla ardışık üç 2×2 adıma ayrıldı. 288 çiftteki tüm kararlar korundu. Opsiyonel TIDL 11.0 (AM67A / J722S) derlemesi için [training/compile_tidl.py](training/compile_tidl.py) sağlanmıştır.
 - **Model dosyaları:** [model/yerli-yerinde.onnx](model/yerli-yerinde.onnx) (~144 KB) ve eğitim özeti [model/yerli-yerinde.json](model/yerli-yerinde.json) doğrudan repoda yer alır.
 - **Görev türü:** 12 gözlü tek örnekli (one-shot) görsel değişim ve parça doğrulama (`ok`, `missing`, `extra`, `wrong` + bire-bir eşleşmelerde yer değişimi ve taşıma önerisi; karar eşiği `0.20` [src/core.py](src/core.py) içinde).
 - **Başarım metriği ve gerekçesi:** **Hata makro F1** (`missing`, `extra`, `wrong` sınıflarının makro F1 ortalaması, [src/evaluate.py](src/evaluate.py)). Bir kitteki gözlerin çoğu normalde `ok` olduğundan salt doğruluk (accuracy) yanıltıcıdır; hata makro F1 eksik, fazla ve yanlış parçaların hiçbirini kaçırmamayı ve yanlış alarm üretmemeyi dengeli biçimde ölçer. Ek olarak sınıf bazlı F1, 12/12 tam eşleşme (`tam_eslesme`), kaçan kit, yanlış alarm, çizim/fotoğraf alt kırılımları ve piksel taban çizgisi (`piksel_makro_f1`) raporlanır.
@@ -89,8 +89,8 @@ Ayrıntılı canlı kullanım ve SSH tüneli için [docs/CANLI.md](docs/CANLI.md
 | 12 gözün tamamı doğru | 282 / 288 |
 | Hatalı kitte hiç uyarı verilmedi | 3 / 216 |
 | Doğru kitte yanlış alarm | 0 / 72 |
-| Çift başına ortalama ve p95 | 9,70 ve 12,45 ms |
-| Saniyede işlenen çift | 103,12 |
+| Çift başına ortalama ve p95 | 17,36 ve 22,21 ms |
+| Saniyede işlenen çift | 57,59 |
 
 Eşit sayıda parça bulunan iki farklı dizilimi ayırt etmek için ağ hem doluluğu hem görünümü öğrenir. 66 ikili takas ve taşıma denemesinin tümü prova görsellerinde doğru düzeltmeyi verdi. Testteki 6 göz hatasının tamamı yanlış parçanın kabul edilmesiydi. 3 kitte tek hata buydu. Kalan 3 kit başka hataları sayesinde uyarı aldı.
 

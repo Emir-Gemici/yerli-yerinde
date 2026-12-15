@@ -13,7 +13,7 @@ python3 -m unittest discover -s tests -v
 python3 training/compile_tidl.py --dry-run --frames 50
 ```
 
-[Kaydedilen bilgisayar sonucu](olcum-pc/sonuc.json) ve [tahminler](olcum-pc/ayrinti.json) Windows, Python 3.13.7, NumPy 2.5.1 ve OpenCV 5.0.0 ile üretildi. Kartın Python 3.10 ortamı için çalışma bağımlılıkları ayrıca sabitlendi. ONNX SHA256 değeri `100c1cc7de7a4d05fcfba8efb964c6fc08bab92695fcab848236d6c7fde541d9`.
+[Kaydedilen bilgisayar sonucu](olcum-pc/sonuc.json) ve [tahminler](olcum-pc/ayrinti.json) Windows, Python 3.13.7, NumPy 2.5.1 ve OpenCV 5.0.0 ile üretildi. Kartın Python 3.10 ortamı için çalışma bağımlılıkları ayrıca sabitlendi. ONNX SHA256 değeri `2055544e5d202aefe54167c19bc0b02bbfc76ccea6d04a68c0aed12f40909dc3`.
 
 ## Ölçüm tasarımı
 

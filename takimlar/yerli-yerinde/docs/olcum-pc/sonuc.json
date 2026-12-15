@@ -1,9 +1,9 @@
 {
   "metrik_adi": "Hata makro F1",
   "metrik_degeri": 0.9929078014184397,
-  "fps": 103.1214874243346,
-  "gecikme_ort_ms": 9.6973,
-  "gecikme_p95_ms": 12.451134999999999,
+  "fps": 57.59308882934049,
+  "gecikme_ort_ms": 17.363194444444442,
+  "gecikme_p95_ms": 22.207620000000002,
   "ornek_sayisi": 288,
   "ek_metrikler": {
     "f1_ok": 0.9990319457889641,
