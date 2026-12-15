@@ -63,7 +63,7 @@ Ayrıntılı canlı kullanım ve SSH tüneli için [docs/CANLI.md](docs/CANLI.md
 
 ## Model
 
-- **Mimari:** Sıfırdan eğitilmiş kompakt tam evrişimli (fully convolutional) gömme ağı ([training/train.py](training/train.py)). Üç adet `stride=2` evrişim bloğu (`3→16`, `16→24`, `24→32`, `3×3`), üç adet `stride=1` blok (`32→48` `3×3`, `48→64` `1×1`, `64→80` `1×1`, her birinde `BatchNorm2d + ReLU`), ardından `AvgPool2d(8, 8)` ve `Conv2d(80→32, 1×1)`. Toplam **35.936 parametre**. Sabit girdi `rgb` (`float32`, `[0..1]`, 1 − beyaz dengeli RGB, NCHW `1×3×192×256`), sabit çıktı `slots` (`float32`, `1×32×3×4`: kanal 0 doluluk lojiti, kanallar 1..31 CPU tarafında birim uzunluğa getirilen parça vektörü). Dinamik şekil ve özel operatör yoktur.
+- **Mimari:** Sıfırdan eğitilmiş kompakt tam evrişimli (fully convolutional) gömme ağı ([training/train.py](training/train.py)). Üç adet `stride=2` evrişim bloğu (`3→16`, `16→24`, `24→32`, `3×3`), üç adet `stride=1` blok (`32→48` `3×3`, `48→64` `1×1`, `64→80` `1×1`, her birinde `BatchNorm2d + ReLU`), ardından üç ardışık `AvgPool2d(2, 2)` ve `Conv2d(80→32, 1×1)`. Toplam **35.936 parametre**. Sabit girdi `rgb` (`float32`, `[0..1]`, 1 − beyaz dengeli RGB, NCHW `1×3×192×256`), sabit çıktı `slots` (`float32`, `1×32×3×4`: kanal 0 doluluk lojiti, kanallar 1..31 CPU tarafında birim uzunluğa getirilen parça vektörü). Dinamik şekil ve özel operatör yoktur.
 - **Model biçimi:** Statik ONNX (`opset 12`). İlk dışa aktarımda PyTorch ve OpenCV arasındaki en büyük mutlak fark `5.72e-6` oldu. 8×8 ortalama havuzlama, aynı ağırlıklarla ardışık üç 2×2 adıma ayrıldı. 288 çiftteki tüm kararlar korundu. Opsiyonel TIDL 11.0 (AM67A / J722S) derlemesi için [training/compile_tidl.py](training/compile_tidl.py) sağlanmıştır.
 - **Model dosyaları:** [model/yerli-yerinde.onnx](model/yerli-yerinde.onnx) (~144 KB) ve eğitim özeti [model/yerli-yerinde.json](model/yerli-yerinde.json) doğrudan repoda yer alır.
 - **Görev türü:** 12 gözlü tek örnekli (one-shot) görsel değişim ve parça doğrulama (`ok`, `missing`, `extra`, `wrong` + bire-bir eşleşmelerde yer değişimi ve taşıma önerisi; karar eşiği `0.20` [src/core.py](src/core.py) içinde).
@@ -74,13 +74,13 @@ Ayrıntılı canlı kullanım ve SSH tüneli için [docs/CANLI.md](docs/CANLI.md
   - `96` fotoğraf parçalarından oluşturulan yapay kit çifti (`p000..p095`, `training/photo_pairs.py`): CC0 lisanslı `Gray3` gerçek bileşen fotoğraflarından (`1734` adet, SHA256 doğrulamalı) doğrulama bölümünden ayrı kaynak dosyalarla üretilmiştir.
   - Eğitim yalnızca prosedürel görüntüler kullanır. Fotoğraf test ve doğrulama kaynakları piksel özetiyle ayrılır. İlk eşik denemesinde bulunan sekiz yinelenen kare ve düzeltilmiş doğrulama sonuçları [deney kaydında](docs/DENEY.md#kaynak-görüntüsü-denetimi) açıklanmıştır.
 - **Eğitim süreci:** [training/train.py](training/train.py) ile `PyTorch 2.11.0+cu128` (`cuda`), `3600` adım, `boards_per_view=10` (120 göz/görünüm), `AdamW` + `OneCycleLR`, kontrastif (InfoNCE / kosinüs) + doluluk BCE kaybı, tohum `2026`, toplam süre `50.53` saniye ([model/yerli-yerinde.json](model/yerli-yerinde.json)).
-- **Hızlandırıcıya derleme:** x86_64 Linux üzerinde TI Edge AI SDK 11.0 (`SOC=am67a`, `TIDLCompilationProvider`) ile [training/compile_tidl.py](training/compile_tidl.py) kullanılarak `model/artifacts/` klasörüne derlenir. Kalibrasyon yalnızca `training/shapes.py` (`specimen`) 3×4 tahtaları ve saf beyaz boş gözlerle yapılır; `test-seti/` kullanılmaz.
-- **Hızlandırıcı ve CPU kullanımı** · `TIDL EP` ([src/tidl.py](src/tidl.py), `--backend tidl`) seçildiğinde C7x+MMA üzerinde desteklenen katmanlar hedeflenir. Gerçek katman dağılımı kartta doğrulanmalıdır. `model/artifacts/*tidl_net.bin` ya da `TIDLExecutionProvider` yoksa sessiz CPU geri dönüşü yapmadan açık hata verir. `--backend opencv` (veya artefakt yoksa `--backend auto`) yolu `cv2.dnn` ile CPU'da çalışır. ArUco perspektif düzeltme (`align`), göz başına beyaz dengesi (`prepare`), kosinüs karşılaştırma/karar (`compare`) ve yerel HTTP sunucusu ([src/app.py](src/app.py)) CPU'da çalışır.
+- **AM67A derlemesi** · [INT16 çalışma dosyaları](model/artifacts/) pakete dahildir. TI 11.0 araçları ağın 16 ONNX düğümünü tek C7x alt grafiğine atadı. Kalibrasyonda 50 prosedürel tahta kullanıldı. [Derleme seçenekleri ve sınırlar](docs/TIDL.md)
+- **İş bölümü** · Ağ TIDL yolunda C7x için derlenmiştir. ArUco hizalama, beyaz dengesi ve düzeltme kararları CPU üzerinde çalışır. `--backend auto` paket dosyaları ile `TIDLExecutionProvider` birlikte varsa TIDL seçer. Bunlardan biri yoksa OpenCV CPU kullanır. Kartta hızlandırıcıyı doğrulamak için `--backend tidl` seçin. Bu yol hatada durur.
 - **Hazır model kullanıldıysa:** Hazır veya ön-eğitimli ağırlık kullanılmamıştır; model bu yarışma için sıfırdan eğitilmiştir.
 
 ## Sonuçlar
 
-**Bilgisayar ölçümü** · Windows x86-64, OpenCV 5.0 CPU, 288 referans ve kontrol çifti, 3.456 göz. Gerçek O1, TIDL ve canlı kamera ölçümleri bekliyor.
+**Bilgisayar ölçümü** · Windows x86-64, OpenCV 5.0 CPU, 288 referans ve kontrol çifti, 3.456 göz. Fiziksel O1 ve canlı kamera ölçümleri bekliyor.
 
 | Ölçüt | Sonuç |
 |---|---:|
@@ -91,6 +91,8 @@ Ayrıntılı canlı kullanım ve SSH tüneli için [docs/CANLI.md](docs/CANLI.md
 | Doğru kitte yanlış alarm | 0 / 72 |
 | Çift başına ortalama ve p95 | 17,36 ve 22,21 ms |
 | Saniyede işlenen çift | 57,59 |
+
+**TIDL emülasyonu** · INT16 ve OpenCV CPU aynı 3.456 göz için aynı kararları verdi. Aşağıdaki sonuçları yorumlarken [altı derleme seçeneğini ve ölçüm ortamını](docs/TIDL.md) dikkate alın. Tablodaki süreler bilgisayarın CPU ölçümüdür.
 
 Eşit sayıda parça bulunan iki farklı dizilimi ayırt etmek için ağ hem doluluğu hem görünümü öğrenir. 66 ikili takas ve taşıma denemesinin tümü prova görsellerinde doğru düzeltmeyi verdi. Testteki 6 göz hatasının tamamı yanlış parçanın kabul edilmesiydi. 3 kitte tek hata buydu. Kalan 3 kit başka hataları sayesinde uyarı aldı.
 
@@ -104,7 +106,7 @@ O1 üzerinde canlı video henüz çekilmedi. [65 saniyelik tek çekim planı ve 
 
 ## Bu yarışmadaki katkı
 
-Proje bu yarışma için geliştirilmiştir. Prosedürel tek-örnekli gömme ağı eğitimi, 12 gözlü A4 ArUco hizalama altlığı, çevrimdışı yerel tarayıcı kontrol istasyonu (`127.0.0.1` stdlib HTTP), hareket ve işaret kaybında karar temizleme mekanizması ve TI SDK 11.0 (AM67A / J722S) TIDL hazırlığı bu yarışma kapsamında sıfırdan oluşturulmuştur.
+Proje bu yarışma için geliştirilmiştir. Prosedürel tek-örnekli gömme ağı eğitimi, 12 gözlü A4 ArUco hizalama altlığı, çevrimdışı yerel tarayıcı kontrol istasyonu (`127.0.0.1` stdlib HTTP), hareket ve işaret kaybında karar temizleme mekanizması ve TI SDK 11.0 (AM67A / J722S) TIDL derlemesi bu yarışma kapsamında sıfırdan oluşturulmuştur.
 
 ## Kullanılan yapay zekâ araçları
 

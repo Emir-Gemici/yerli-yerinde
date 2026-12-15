@@ -15,6 +15,8 @@ python3 training/compile_tidl.py --dry-run --frames 50
 
 [Kaydedilen bilgisayar sonucu](olcum-pc/sonuc.json) ve [tahminler](olcum-pc/ayrinti.json) Windows, Python 3.13.7, NumPy 2.5.1 ve OpenCV 5.0.0 ile üretildi. Kartın Python 3.10 ortamı için çalışma bağımlılıkları ayrıca sabitlendi. ONNX SHA256 değeri `2055544e5d202aefe54167c19bc0b02bbfc76ccea6d04a68c0aed12f40909dc3`.
 
+[TIDL emülasyon kaydı](olcum-pc/tidl-emulasyon.json) derleme seçeneklerini ve CPU ile karşılaştırmayı içerir. [C7x derlemesi](TIDL.md) için üç ardışık havuzlama katmanına geçildi. Önceki tahminlerle tüm 3.456 göz eşleşti.
+
 ## Ölçüm tasarımı
 
 - Dosya yükleme ve JPEG çözme bittikten sonra sayaç başlar. İki görüntünün beyaz dengesi, iki ağ çalıştırması, vektörlerin normalizasyonu ve sınıf kararı ölçülür. İlk beş ısınma geçişi, disk işlemleri, kamera hizalama, arayüz ve düzeltme cümleleri süreye girmez.

@@ -25,7 +25,7 @@ python3 src/app.py --host 127.0.0.1 --port 8080 --backend auto --camera 0
 
 - `--host`: Varsayılan `127.0.0.1` (yalnızca yerel dinleme).
 - `--port`: Varsayılan `8080`.
-- `--backend`: `auto` (varsayılan; kartta derlenmiş TIDL artefaktı varsa `TIDL EP`, yoksa `OpenCV CPU`), `tidl` veya `opencv`.
+- `--backend`: `auto` (varsayılan, hem TIDL derlemesi hem de sağlayıcısı varsa `TIDL EP`, yoksa `OpenCV CPU`), `tidl` veya `opencv`.
 - `--camera`: Kart USB kamerası için varsayılan aygıt numarası (`0`).
 
 Başlatma sonrasında tarayıcıda `http://127.0.0.1:8080` adresini açın.
