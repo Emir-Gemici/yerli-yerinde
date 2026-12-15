@@ -50,6 +50,9 @@ python3 -m venv --system-site-packages --without-pip "$HOME/.venvs/yerli-yerinde
 source "$HOME/.venvs/yerli-yerinde/bin/activate"
 python3 -m pip install -r requirements.txt
 
+# Kartı ve TIDL motorunu tek sentetik çiftle sınayın.
+python3 src/o1_hazir.py
+
 # Yerel kontrol istasyonunu çalıştırma (127.0.0.1:8080, stdlib HTTP)
 python3 src/app.py --host 127.0.0.1 --port 8080 --backend auto
 
@@ -60,7 +63,9 @@ python3 olcum/kontrol.py --takim yerli-yerinde
 sudo python3 olcum/calistir.py --takim yerli-yerinde
 ```
 
-Ayrıntılı canlı kullanım ve SSH tüneli için [docs/CANLI.md](docs/CANLI.md), O1 kurulum ve TIDL 11.0 doğrulaması için [docs/O1.md](docs/O1.md), teslim hazırlıkları için [docs/TESLIM.md](docs/TESLIM.md) dosyalarına bakın.
+**Kart kontrolünde hata alırsanız** [çıkış kodları tablosuna](docs/O1.md#tek-komutla-ilk-kontrol) bakın. Uygulama `auto` modunda CPU ile açılabilir. TIDL doğrulaması için `o1_hazir.py` komutunun başarıyla tamamlanması ve kartın teyit edilmesi gerekir.
+
+[Canlı kullanım ve SSH tüneli](docs/CANLI.md) · [O1 kurulumu ve ölçüm](docs/O1.md) · [Teslim hazırlıkları](docs/TESLIM.md)
 
 ## Model
 
