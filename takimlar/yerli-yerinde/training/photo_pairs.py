@@ -11,6 +11,30 @@ from bench import labels, write_image
 SHA = "d5b33c962f964b1611691cfa1a841b622502f708abeff50d3d97e0949baf1d7b"
 
 
+def split_sources(data):
+    """Test dizisini sabit tut. Doğrulama için yalnızca benzersiz pikselleri seç."""
+    rng = np.random.default_rng(4242)
+    order = np.stack([rng.permutation(578) + 578*k for k in range(3)])
+    test = order[:, :384].copy()
+    fingerprints = [hashlib.sha256(x.tobytes()).digest() for x in data]
+    used = {fingerprints[i] for i in test.flat}
+    # Her kare üç kaynaktan oluşur. Her sınıf için dördüncü kaynak yalnızca
+    # fazla, yanlış veya karışık senaryosunda gerekebilir.
+    val = np.full((3, 48, 4), -1, dtype=int)
+    extras = [i for i in range(48) if i % 8 in (3, 5, 7)]
+    for group in range(3):
+        fresh = []
+        for index in order[group, 384:]:
+            if fingerprints[index] not in used:
+                fresh.append(index)
+                used.add(fingerprints[index])
+        if len(fresh) < 144 + len(extras):
+            raise ValueError("Doğrulama için yeterli benzersiz fotoğraf yok.")
+        val[group, :, :3] = np.array(fresh[:144]).reshape(48, 3)
+        val[group, extras, 3] = fresh[144:144+len(extras)]
+    return test, val.reshape(3, 192)
+
+
 def project(numbers, data, rng):
     paper = np.zeros((3, 4, 96, 96), np.uint8)
     for num, cell in zip(numbers, paper.reshape(-1, 96, 96)):
@@ -38,11 +62,11 @@ def generate(archive, folder, split):
             if name.endswith(".png"):
                 data.append(cv2.imdecode(np.frombuffer(source.read(name), np.uint8), 0))
     assert np.shape(data) == (1734, 30, 30)
-    rng = np.random.default_rng(4242)
-    chunks = np.stack([rng.permutation(578) + 578*k for k in range(3)])
+    test, val = split_sources(data)
+    chunks = test if split == "test" else val
     rng = np.random.default_rng(3784 if split == "test" else 8745)
     for i in range(96 if split == "test" else 48):
-        start = 4*(i if split == "test" else i+96)
+        start = 4*i
         ids = rng.permutation([*chunks[:, start:start+3].flatten(), -1, -1, -1])
         now = ids.copy()
         a, b = rng.choice(np.flatnonzero(ids >= 0), 2, replace=False)

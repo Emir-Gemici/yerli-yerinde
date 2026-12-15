@@ -23,7 +23,9 @@ python3 training/compile_tidl.py --dry-run --frames 50
 - Piksel karşılaştırması aynı beyaz dengesini kullanır. Ortalama koyulukla doluluğu, ortalama mutlak RGB farkıyla değişimi ölçer. En yüksek doğrulama F1 değerine göre doluluk eşiği 0,035 ve değişim eşiği 0,115 seçildi. Önceki 0,030 doluluk ayarıyla 288 test çiftinde %73,31 F1, seçilen ayarla %72,25 F1 elde edildi.
 - Karşılıklı en yakın eş olan iki parçanın gerçekten takas edildiğine güçlü kanıt varsa gözler ayrıca yanlış olarak işaretlenir. Çapraz uzaklık en fazla 0,08 olmalı ve ikinci en iyi komşu uzaklığı 3 katından en az 0,03 daha yüksek olmalıdır. Birden fazla adayda taşınacak parçayı tahmin etmeye zorlanmaz.
 
-## Model ve eşik seçimi
+## İlk model ve eşik seçimi
+
+Aşağıdaki tablo ilk deneyin tarihsel kaydıdır. Doğrulama setinin farklı dosya adları taşıyan aynı kareler içerdiğini daha sonra tespit ettik. Yenilenen ayrımdaki sonuçlar bir sonraki bölümde.
 
 96 çizim ve 48 fotoğraf bileşiminden oluşan doğrulama bölümünde her çift hem özgün hem de gölgeli, düşük çözünürlüklü JPEG biçiminde değerlendirildi. Bu yüzden 144 farklı çift için toplam 288 karşılaştırma var. Aynı çiftten gelen iki görünüm bağımsız örnek sayılmaz.
 
@@ -33,6 +35,20 @@ python3 training/compile_tidl.py --dry-run --frames 50
 | 7.200 adım, ek JPEG ve gölge eğitimi | %98,94 | 0,14 | %98,52 | 4 | 0 |
 
 Atölye senaryosunda hatalı kitin uyarısız geçmesi öncelikli risk olarak kabul edildi. Doğrulamada en çok bir yanlış alarma izin veren eşikler arasından önce kaçırma sayısı en düşük, ardından hata makro F1 değeri en yüksek seçenek seçildi. Bu eşik doğrulama başarımına göre sabitlendi. 3.600 adımlık modelde 0,28 en yüksek F1'i verse de altı kiti kaçırıyordu. Seçilen 0,20 eşiği iki ek hatalı kiti yakaladı. İki adayın farkı küçük, istatistiksel üstünlük iddiası yok.
+
+## Kaynak görüntüsü denetimi
+
+Gray3 arşivindeki 1.734 dosya 1.702 benzersiz gri piksel dizisi içerir. İlk sürüm dosya kimliklerini ayırmıştı. Buna rağmen kullanılan fotoğraflardan sekizinin piksel dizisi hem doğrulama hem test bileşimlerinde yer alıyordu. Temel ağın eğitimi yalnızca prosedürel parçalardan oluştu. Bu sorun eşik seçiminin bağımsızlığını etkiliyordu.
+
+Testteki 288 görüntüyü ve etiketlerini değiştirmeden doğrulama bileşimlerini yeniden ürettik. Doğrulamada kullanılan 456 ve testte kullanılan 912 kaynak dosya arasında aynı piksel dizisi sayısı şimdi **0**. Her özet, çözülmüş 30×30 görüntünün ham baytları üzerinden SHA256 ile hesaplanır. Kaynak dosyanın değişmemesi için arşivin tamamı ayrıca doğrulanır. Farklı açıdan çekilmiş aynı fiziksel parçayı piksel özetiyle ayırmak mümkün değildir.
+
+| Yenilenen doğrulama · 288 karşılaştırma | Eşik | Hata makro F1 | Kaçan / 216 | Yanlış alarm / 72 |
+|---|---:|---:|---:|---:|
+| İlk sabit 3.600 adımlık model | 0,20 | %98,50 | 6 | 2 |
+| 3.600 adım, en fazla bir yanlış alarmla | 0,26 | %98,83 | 7 | 1 |
+| 7.200 adım, en fazla bir yanlış alarmla | 0,14 | %98,28 | 6 | 1 |
+
+Sabit modelin sonuçları önceki deneyi tekrar edebilmek için ayrıca tutuldu. İlk hata oranları, görülmemiş saha verisindeki başarı olarak yorumlanmamalıdır. Ayrım denetimi için `python3 -m unittest discover -s tests -p test_kaynaklar.py` komutu aynı piksellerin farklı adlarla tekrarlanmasını ve yetersiz kaynak durumunu sınar.
 
 ## Sonuçların okunması
 
@@ -62,25 +78,25 @@ Ayrı bir geometri sınaması için Poppler yüklüyken `python3 tests/optics.py
 
 Çizimlerde eğitim ve ölçüm farklı çizim kodu kullanır. Doğrulama için 72–311, test için 336–815 aralığındaki kimlikler kullanılır. Geometrik aileler ve renkler tekrarlanabilir. Bunların tamamı benzersiz ticari ürünler değildir.
 
-Fotoğraflar [Electronics Parts Dataset](https://github.com/praneelchand10/Electronics-Parts-Dataset) içindeki [Gray3.zip](https://github.com/praneelchand10/Electronics-Parts-Dataset/blob/main/Gray3.zip) arşivinden gelir. [Lisans CC0 1.0](https://github.com/praneelchand10/Electronics-Parts-Dataset/blob/main/LICENSE). 1.734 gri tonlu 30×30 dosya üç grupta sıralanır. Grup başına 578 dosya sabit tohumla karıştırılır. İlk 384 konum test, sonraki 192 doğrulama için ayrılır. Fiziksel olarak aynı parçanın farklı fotoğraflarının kaynak arşivde bulunması mümkündür. Doğru eşlerde aynı fotoğrafın farklı dönüşümleri kullanılır. Yeni parçanın yeni kamera çekimindeki genellemesi ölçülmez. Bileşimler gerçek kit çekimi değildir.
+Fotoğraflar [Electronics Parts Dataset](https://github.com/praneelchand10/Electronics-Parts-Dataset) içindeki [Gray3.zip](https://github.com/praneelchand10/Electronics-Parts-Dataset/blob/main/Gray3.zip) arşivinden gelir. [Lisans CC0 1.0](https://github.com/praneelchand10/Electronics-Parts-Dataset/blob/main/LICENSE). 1.734 gri tonlu 30×30 dosya üç grupta sıralanır. Grup başına 578 dosya sabit tohumla karıştırılır. İlk 384 konum her sınıfın sabit test havuzudur. Kalan fotoğraflar doğrulama için adaydır. `split_sources`, ham piksel özetleriyle test havuzundaki her fotoğrafı ve tekrarlı adayları dışarıda tutar. Her sınıf için 144 ana fotoğraf ve gerektiğinde kullanılacak 18 ek fotoğraf ayırır. Fiziksel olarak aynı parçanın farklı fotoğraflarının kaynak arşivde bulunması mümkündür. Doğru eşlerde aynı fotoğrafın farklı dönüşümleri kullanılır. Yeni parçanın yeni kamera çekimindeki genellemesi ölçülmez. Bileşimler gerçek kit çekimi değildir.
 
 ## Yeniden üretim
 
-Python 3.13 ve ayrı bir eğitim ortamında `python -m pip install -r training/requirements.txt` kullanın. Eğitimde CUDA destekli PyTorch 2.11.0 kullanıldı. Yeniden eğitim ve dışa aktarım donanım, yazıcı ve kütüphane sürümlerine göre küçük farklılıklar gösterebilir. Bu örnek mevcut dosyaları korur. İndirilen kaynak ZIP'i proje klasörü dışında tutun.
+Python 3.13 ve ayrı bir eğitim ortamında `python -m pip install -r training/requirements.txt` kullanın. Eğitimde CUDA destekli PyTorch 2.11.0 kullanıldı. Yeniden eğitim ve dışa aktarım donanım, yazıcı ve kütüphane sürümlerine göre küçük farklılıklar gösterebilir. Bu örnek mevcut dosyaları korur. İndirilen kaynak ZIP dosyasını proje klasörü dışında tutun. Örnekteki `/veri/Gray3.zip` yerine kendi dosyanızın yolunu yazın.
 
 ```bash
-python training/train.py --steps 3600 --output ../deney/yerli-yerinde.onnx
-python training/train.py --steps 7200 --camera-aug --output ../deney/ad_kamera.onnx
-python training/bench.py val --out ../deney/dogrulama
-python training/photo_pairs.py ../Gray3.zip ../deney/dogrulama val
-python training/calibrate.py ../deney/dogrulama
-python training/calibrate.py ../deney/dogrulama --model ../deney/ad_kamera.onnx
-python training/bench.py test --out ../deney/test
-python training/photo_pairs.py ../Gray3.zip ../deney/test test
-python src/evaluate.py --test-seti ../deney/test --sonuc ../deney/sonuc.json
+python training/train.py --steps 3600 --output cikti/deney/yerli-yerinde.onnx
+python training/train.py --steps 7200 --camera-aug --output cikti/deney/ad_kamera.onnx
+python training/bench.py val --out cikti/deney/dogrulama
+python training/photo_pairs.py /veri/Gray3.zip cikti/deney/dogrulama val
+python training/calibrate.py cikti/deney/dogrulama
+python training/calibrate.py cikti/deney/dogrulama --model cikti/deney/ad_kamera.onnx
+python training/bench.py test --out cikti/deney/test
+python training/photo_pairs.py /veri/Gray3.zip cikti/deney/test test
+python src/evaluate.py --test-seti cikti/deney/test --sonuc cikti/deney/sonuc.json
 ```
 
-Kalibrasyon ve ölçüm varsayılan olarak teslim edilen `model/yerli-yerinde.onnx` ağını kullanır. Yeniden eğitimi karşılaştırmak için ölçüm komutuna `--backend opencv --model ../deney/yerli-yerinde.onnx` ekleyip ayrı bir sonuç dizini seçin. TIDL derlemesi aynı ağırlıklardan yapılmalıdır.
+Kalibrasyon ve ölçüm varsayılan olarak teslim edilen `model/yerli-yerinde.onnx` ağını kullanır. Yeniden eğitimi karşılaştırmak için ölçüm komutuna `--backend opencv --model cikti/deney/yerli-yerinde.onnx` ekleyip ayrı bir sonuç dizini seçin. TIDL derlemesi aynı ağırlıklardan yapılmalıdır.
 
 Aynı tohum ve eğitim komutuyla 3.600 adım bir kez daha çalıştırıldı. CUDA üzerinde ortaya çıkan dosyanın SHA256 özeti farklıydı. Aynı 0,20 eşiğiyle 281/288 tam eşleşme ve %99,17 hata makro F1 ölçüldü. Bu nedenle yarışmada ağı baştan eğitmeden paket içindeki sabit ağırlıkları kullanın.
 
