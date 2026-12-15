@@ -96,18 +96,75 @@
 
     browserStream: null,
     browserRunning: false,
-    browserRunId: 0,
+    browserMuted: false,
+    browserStreamId: 0,
+    browserReqId: 0,
+    browserAbort: null,
     browserCanvas: document.createElement("canvas"),
     browserPendingRef: false,
     browserTimer: null,
     browserBusy: false,
+    browserLastVideoTime: null,
+    browserLastVideoAdvanceAt: 0,
 
     usbRunId: 0,
+    usbAbort: null,
     usbTimer: null,
     usbBusy: false,
     usbPendingRef: false,
+    liveLastFreshAt: 0,
+    stallWatchdog: null,
     toastTimer: null,
   };
+
+  function invalidateBrowserRequests() {
+    app.browserReqId += 1;
+    if (app.browserAbort) {
+      app.browserAbort.abort();
+      app.browserAbort = null;
+    }
+    app.browserBusy = false;
+  }
+
+  function invalidateUsbRequests() {
+    app.usbRunId += 1;
+    if (app.usbAbort) {
+      app.usbAbort.abort();
+      app.usbAbort = null;
+    }
+    app.usbBusy = false;
+  }
+
+  function startStallWatchdog() {
+    if (app.stallWatchdog) return;
+    app.liveLastFreshAt = Date.now();
+    app.stallWatchdog = setInterval(() => {
+      const s = app.state;
+      if (!s || s.mode === "demo") return;
+      const liveActive =
+        (s.mode === "browser" && app.browserRunning) ||
+        (s.mode === "usb" && s.usb_active);
+      if (!liveActive || !s.decision) return;
+      if (Date.now() - app.liveLastFreshAt > 2000) {
+        if (s.mode === "browser") {
+          invalidateBrowserRequests();
+          clearLocalDecision("stale_frame", "Akış durdu — önceki karar temizlendi.");
+          scheduleBrowserFrame(150);
+        } else if (s.mode === "usb") {
+          invalidateUsbRequests();
+          clearLocalDecision("stale_frame", "Akış durdu — önceki karar temizlendi.");
+          scheduleUsbStep(150);
+        }
+      }
+    }, 350);
+  }
+
+  function stopStallWatchdog() {
+    if (app.stallWatchdog) {
+      clearInterval(app.stallWatchdog);
+      app.stallWatchdog = null;
+    }
+  }
 
   function clearLocalDecision(status, message) {
     app.lastNowImage = null;
@@ -126,8 +183,8 @@
     render();
   }
 
-  async function fetchWithTimeout(url, options = {}, timeoutMs = 5000) {
-    const controller = new AbortController();
+  async function fetchWithTimeout(url, options = {}, timeoutMs = 5000, externalController = null) {
+    const controller = externalController || new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
       return await fetch(url, {
@@ -149,7 +206,7 @@
     }, 3400);
   }
 
-  async function apiJson(url, options = {}, timeoutMs = 5000) {
+  async function apiJson(url, options = {}, timeoutMs = 5000, externalController = null) {
     const resp = await fetchWithTimeout(
       url,
       {
@@ -159,7 +216,8 @@
           ...(options.headers || {}),
         },
       },
-      timeoutMs
+      timeoutMs,
+      externalController
     );
     const data = await resp.json().catch(() => ({}));
     if (!resp.ok) {
@@ -198,6 +256,7 @@
       app.lastNowImage = next.now_image;
     } else if (
       next.status === "no_markers" ||
+      next.status === "stale_frame" ||
       next.status === "camera_idle" ||
       next.status === "demo_unavailable"
     ) {
@@ -273,6 +332,9 @@
       } else if (s.status === "no_markers") {
         els.placeholderTitle.textContent = "İşaret Kaybı — Karar Temizlendi";
         els.placeholderDesc.textContent = s.message || "Dört köşe ArUco işaretini görünür tutun.";
+      } else if (s.status === "stale_frame") {
+        els.placeholderTitle.textContent = "Akış Durdu — Karar Temizlendi";
+        els.placeholderDesc.textContent = s.message || "Kameradan yeni canlı kare bekleniyor.";
       } else if (s.status === "demo_unavailable") {
         els.placeholderTitle.textContent = "Prova Görselleri Hazır Değil";
         els.placeholderDesc.textContent = s.message || "model/prova görselleri bekleniyor.";
@@ -318,7 +380,19 @@
       } else if (!cellData) {
         el.classList.add("state-cleared");
         distEl.textContent = "";
-        tagEl.textContent = s.status === "moving" ? "Hareket" : "—";
+        if (s.status === "moving") {
+          tagEl.textContent = "Hareket";
+        } else if (s.status === "stale_frame") {
+          tagEl.textContent = "Akış durdu";
+        } else if (
+          s.status === "reference_saved" ||
+          s.status === "stabilizing" ||
+          s.status === "unstable"
+        ) {
+          tagEl.textContent = "Doğrulama";
+        } else {
+          tagEl.textContent = "—";
+        }
       } else {
         el.classList.add(`state-${cellData.state}`);
         distEl.textContent = typeof cellData.distance === "number" ? `d=${cellData.distance.toFixed(2)}` : "";
@@ -342,8 +416,15 @@
       });
     } else {
       els.actionsEmpty.classList.remove("is-hidden");
-      if (s.status === "moving" || s.status === "no_markers") {
+      if (
+        s.status === "moving" ||
+        s.status === "no_markers" ||
+        s.status === "stale_frame" ||
+        s.status === "unstable"
+      ) {
         els.actionsEmpty.textContent = "Önceki karar temizlendi; yeni karar bekleniyor.";
+      } else if (s.status === "reference_saved" || s.status === "stabilizing") {
+        els.actionsEmpty.textContent = "Yeni kararlı kare doğrulanıyor; henüz onay verilmedi.";
       } else if (s.decision && s.decision.ok) {
         els.actionsEmpty.textContent = "Düzeltme gerekmiyor — tüm gözler referansla uyumlu.";
       } else {
@@ -428,6 +509,15 @@
     } else if (s.status === "no_markers") {
       badge.classList.add("status-warn");
       badge.textContent = "İşaret Kaybı — Karar Temizlendi";
+    } else if (s.status === "stale_frame") {
+      badge.classList.add("status-warn");
+      badge.textContent = "Akış Durdu — Karar Temizlendi";
+    } else if (s.status === "unstable") {
+      badge.classList.add("status-warn");
+      badge.textContent = "Karar Değişiyor — Doğrulanıyor";
+    } else if (s.status === "reference_saved" || s.status === "stabilizing") {
+      badge.classList.add("status-neutral");
+      badge.textContent = "Hizalı · Kararlı Kare Bekleniyor";
     } else if (s.status === "no_reference") {
       badge.classList.add("status-neutral");
       badge.textContent = "Hizalı · Referans Bekleniyor";
@@ -473,6 +563,18 @@
     } else if (s.status === "no_markers") {
       card.classList.add("verdict-warn");
       els.verdictTitle.textContent = "İŞARET KAYBI";
+    } else if (s.status === "stale_frame") {
+      card.classList.add("verdict-warn");
+      els.verdictTitle.textContent = "AKIŞ DURDU";
+    } else if (s.status === "unstable") {
+      card.classList.add("verdict-warn");
+      els.verdictTitle.textContent = "KARAR DOĞRULANIYOR";
+    } else if (s.status === "reference_saved") {
+      card.classList.add("verdict-neutral");
+      els.verdictTitle.textContent = "REFERANS KAYDEDİLDİ";
+    } else if (s.status === "stabilizing") {
+      card.classList.add("verdict-neutral");
+      els.verdictTitle.textContent = "KARARLI KARE BEKLENİYOR";
     } else if (s.status === "no_reference") {
       card.classList.add("verdict-neutral");
       els.verdictTitle.textContent = "REFERANS BEKLENİYOR";
@@ -608,12 +710,19 @@
   }
 
   async function clearReference() {
+    app.browserPendingRef = false;
+    app.usbPendingRef = false;
+    invalidateBrowserRequests();
+    invalidateUsbRequests();
     try {
       const data = await apiJson("/api/reference/clear", { method: "POST", body: "{}" });
       mergeState(data);
       showToast("Referans temizlendi.");
     } catch (err) {
       showToast(err.message);
+    } finally {
+      if (app.browserRunning) scheduleBrowserFrame(110);
+      if (app.state && app.state.usb_active) scheduleUsbStep(100);
     }
   }
 
@@ -632,19 +741,47 @@
         },
         audio: false,
       });
-      app.browserRunId += 1;
-      const runId = app.browserRunId;
+      app.browserStreamId += 1;
+      const streamId = app.browserStreamId;
+      invalidateBrowserRequests();
       app.browserStream = stream;
       app.browserRunning = true;
+      app.browserMuted = false;
       app.browserPendingRef = false;
+      app.browserLastVideoTime = null;
+      app.browserLastVideoAdvanceAt = Date.now();
+      app.liveLastFreshAt = Date.now();
+      startStallWatchdog();
       stream.getVideoTracks().forEach((track) => {
         track.addEventListener("ended", () => {
-          if (app.browserRunning && runId === app.browserRunId) {
+          if (app.browserRunning && streamId === app.browserStreamId) {
             stopBrowserCamera({
               notifyServer: true,
               reason: "Tarayıcı kamera bağlantısı kesildi — önceki karar temizlendi.",
             });
             showToast("Tarayıcı kamera bağlantısı kesildi.");
+          }
+        });
+        track.addEventListener("mute", () => {
+          if (app.browserRunning && streamId === app.browserStreamId) {
+            app.browserMuted = true;
+            app.browserPendingRef = false;
+            clearTimeout(app.browserTimer);
+            app.browserTimer = null;
+            invalidateBrowserRequests();
+            clearLocalDecision(
+              "stale_frame",
+              "Kamera akışı durakladı — önceki karar temizlendi."
+            );
+          }
+        });
+        track.addEventListener("unmute", () => {
+          if (app.browserRunning && streamId === app.browserStreamId) {
+            app.browserMuted = false;
+            app.browserLastVideoTime = null;
+            app.browserLastVideoAdvanceAt = Date.now();
+            app.liveLastFreshAt = Date.now();
+            scheduleBrowserFrame(120);
           }
         });
       });
@@ -659,11 +796,14 @@
 
   function stopBrowserCamera({ notifyServer = true, reason = null } = {}) {
     const wasBrowserMode = Boolean(app.state && app.state.mode === "browser");
-    app.browserRunId += 1;
+    app.browserStreamId += 1;
+    invalidateBrowserRequests();
     app.browserRunning = false;
+    app.browserMuted = false;
     app.browserPendingRef = false;
     clearTimeout(app.browserTimer);
     app.browserTimer = null;
+    if (!app.state || !app.state.usb_active) stopStallWatchdog();
     if (app.browserStream) {
       app.browserStream.getTracks().forEach((t) => t.stop());
       app.browserStream = null;
@@ -695,14 +835,49 @@
   }
 
   async function sendBrowserFrame() {
-    if (!app.browserRunning || app.browserBusy) return;
-    const runId = app.browserRunId;
+    if (!app.browserRunning || app.browserMuted || app.browserBusy) return;
+    const streamId = app.browserStreamId;
+    const reqId = app.browserReqId;
     const video = els.browserVideo;
+    const nowMs = Date.now();
     if (video.readyState < 2 || !video.videoWidth || !video.videoHeight) {
+      if (
+        nowMs - app.browserLastVideoAdvanceAt > 1500 &&
+        app.state &&
+        app.state.decision
+      ) {
+        clearLocalDecision(
+          "stale_frame",
+          "Kamera akışı durdu — önceki karar temizlendi."
+        );
+      }
       scheduleBrowserFrame(150);
       return;
     }
+    const curTime = video.currentTime;
+    if (
+      app.browserLastVideoTime !== null &&
+      curTime === app.browserLastVideoTime
+    ) {
+      if (
+        nowMs - app.browserLastVideoAdvanceAt > 1500 &&
+        app.state &&
+        (app.state.decision || app.state.status !== "stale_frame")
+      ) {
+        clearLocalDecision(
+          "stale_frame",
+          "Kamera akışı durdu — önceki karar temizlendi."
+        );
+      }
+      scheduleBrowserFrame(150);
+      return;
+    }
+    app.browserLastVideoTime = curTime;
+    app.browserLastVideoAdvanceAt = nowMs;
+
     app.browserBusy = true;
+    const controller = new AbortController();
+    app.browserAbort = controller;
     try {
       const maxW = 1024;
       const scale = video.videoWidth > maxW ? maxW / video.videoWidth : 1;
@@ -718,7 +893,7 @@
       const blob = await new Promise((resolve) =>
         app.browserCanvas.toBlob(resolve, "image/jpeg", 0.85)
       );
-      if (!blob || !app.browserRunning || runId !== app.browserRunId) return;
+      if (!blob || !app.browserRunning || streamId !== app.browserStreamId || reqId !== app.browserReqId) return;
 
       const wantRef = app.browserPendingRef;
       const url = wantRef ? "/api/frame?capture_ref=1" : "/api/frame";
@@ -729,12 +904,14 @@
           headers: { "Content-Type": "image/jpeg" },
           body: blob,
         },
-        5000
+        5000,
+        controller
       );
-      if (!app.browserRunning || runId !== app.browserRunId) return;
+      if (!app.browserRunning || streamId !== app.browserStreamId || reqId !== app.browserReqId) return;
 
       const data = await resp.json().catch(() => ({}));
       if (resp.ok) {
+        if (data.status !== "stale_frame") app.liveLastFreshAt = Date.now();
         if (wantRef && data.reference_captured === true) {
           app.browserPendingRef = false;
           showToast("Referans kaydedildi.");
@@ -746,28 +923,33 @@
         showToast(msg);
       }
     } catch (err) {
-      if (!app.browserRunning || runId !== app.browserRunId) return;
+      if (!app.browserRunning || streamId !== app.browserStreamId || reqId !== app.browserReqId) return;
       const msg =
         err && err.name === "AbortError"
           ? "Sunucu yanıtı zaman aşımına uğradı — önceki karar temizlendi."
           : "Sunucu bağlantısı kesildi — önceki karar temizlendi.";
-      clearLocalDecision("no_markers", msg);
+      clearLocalDecision("stale_frame", msg);
       showToast(msg);
     } finally {
-      app.browserBusy = false;
-      if (app.browserRunning && runId === app.browserRunId) scheduleBrowserFrame(110);
+      if (app.browserAbort === controller) app.browserAbort = null;
+      if (reqId === app.browserReqId) app.browserBusy = false;
+      if (app.browserRunning && streamId === app.browserStreamId && reqId === app.browserReqId) {
+        scheduleBrowserFrame(110);
+      }
     }
   }
 
   /* Board USB Camera */
   async function startUsbCamera() {
     const device = Number(els.usbDevice.value || 0);
-    app.usbRunId += 1;
+    invalidateUsbRequests();
     try {
       const data = await apiJson("/api/usb/start", {
         method: "POST",
         body: JSON.stringify({ device }),
       });
+      app.liveLastFreshAt = Date.now();
+      startStallWatchdog();
       mergeState(data);
       scheduleUsbStep(100);
     } catch (err) {
@@ -790,10 +972,11 @@
   }
 
   function stopUsbPolling() {
-    app.usbRunId += 1;
+    invalidateUsbRequests();
     app.usbPendingRef = false;
     clearTimeout(app.usbTimer);
     app.usbTimer = null;
+    if (!app.browserRunning) stopStallWatchdog();
   }
 
   function scheduleUsbStep(delayMs) {
@@ -806,11 +989,14 @@
     if (!app.state || !app.state.usb_active || app.usbBusy) return;
     const runId = app.usbRunId;
     app.usbBusy = true;
+    const controller = new AbortController();
+    app.usbAbort = controller;
     try {
       const wantRef = app.usbPendingRef;
       const url = wantRef ? "/api/usb/step?capture_ref=1" : "/api/usb/step";
-      const data = await apiJson(url, { method: "POST", body: "{}" }, 5000);
+      const data = await apiJson(url, { method: "POST", body: "{}" }, 5000, controller);
       if (runId !== app.usbRunId) return;
+      if (data.status !== "stale_frame") app.liveLastFreshAt = Date.now();
       if (wantRef && data.reference_captured === true) {
         app.usbPendingRef = false;
         showToast("Referans kaydedildi.");
@@ -822,10 +1008,11 @@
         err && err.name === "AbortError"
           ? "USB kamera isteği zaman aşımına uğradı — önceki karar temizlendi."
           : `${err.message || "USB kamera hatası"} — önceki karar temizlendi.`;
-      clearLocalDecision("no_markers", msg);
+      clearLocalDecision("stale_frame", msg);
       showToast(msg);
     } finally {
-      app.usbBusy = false;
+      if (app.usbAbort === controller) app.usbAbort = null;
+      if (runId === app.usbRunId) app.usbBusy = false;
       if (app.state && app.state.usb_active && runId === app.usbRunId) scheduleUsbStep(110);
     }
   }

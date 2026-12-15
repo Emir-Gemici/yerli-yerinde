@@ -62,10 +62,12 @@ Kamera yalnızca **Tarayıcı Kamerasını Başlat** düğmesine bastığınızd
 ## 4. Referans Alma ve Karar Güvenliği
 
 1. Doğru dizilmiş kiti altlığa yerleştirin ve dört köşe işaretinin algılandığını doğrulayın.
-2. **Referans Al** düğmesine basın; sistem o anki hizalanmış görüntüyü bellekte referans olarak kodlar.
-3. **Hareket ve İşaret Kaybında Karar Temizleme:**
-   - Eliniz altlığın üzerine girdiğinde veya parçalar hareket ederken sistem hareketi algılar ve **önceki kararı anında siler** (`Hareket Algılandı`). Görüntü sabitlenince yeni karar üretilir.
-   - Dört ArUco işaretinden herhangi biri kapandığında veya altlık kadrajdan çıktığında **önceki karar anında silinir** (`İşaret Kaybı`); ekranda asla eski, bayat onay veya düzeltme önerisi bırakılmaz.
+2. **Referans Al** düğmesine basın; sistem art arda iki kararlı kare doğrulandığında hizalanmış görüntüyü bellekte referans olarak kodlar. Canlı kamera modlarında referans kendi karesiyle karşılaştırılıp anında **KİT TAMAM** gösterilmez; yeni gelen kararlı kareler doğrulandığında karar verilir.
+3. **Hareket, İşaret Kaybı, Akış Durması ve Titreşimde Karar Temizleme:**
+   - Eliniz altlığın üzerine girdiğinde, tek bir gözde parça oynadığında veya ani ışık değişimi yaşandığında sistem hareketi algılar ve **önceki kararı anında siler** (`Hareket Algılandı`). Görüntü art arda iki kare sabitlenince yeni karar üretilir.
+   - Dört ArUco işaretinden herhangi biri kapandığında veya altlık kadrajdan çıktığında **önceki karar anında silinir** (`İşaret Kaybı`).
+   - Tarayıcı veya USB kameradan yeni kare gelmediğinde, aynı görüntü donduğunda ya da akış durakladığında **önceki karar hızla temizlenir** (`Akış Durdu`); ekranda eski onay veya düzeltme adımı bırakılmaz.
+   - Sınır durumlarda tek karelik sınıf ya da takas önerisi titremesi yaşandığında sistem anında onay vermez; karar ve düzeltme adımları kısa aralıkta art arda iki kararlı karede aynı kaldığında onaylanır.
 
 ## 5. Sorun Giderme
 
