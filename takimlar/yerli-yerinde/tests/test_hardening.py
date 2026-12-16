@@ -29,7 +29,8 @@ import compile_tidl  # noqa: E402
 import core  # noqa: E402
 from core import Engine, MARKERS, demo, read_bgr  # noqa: E402
 import evaluate  # noqa: E402
-from tidl import Tidl, artifact_checksums  # noqa: E402
+import o1_hazir  # noqa: E402
+from tidl import Tidl, artifact_checksums, runtime_access_check  # noqa: E402
 
 
 def make_photo(grid, skew=True):
@@ -160,61 +161,62 @@ class TidlChecks(unittest.TestCase):
                     "TIDLExecutionProvider",
                     "CPUExecutionProvider",
                 ]
-                fake_ort.InferenceSession = _DropSession
-                with self.assertRaises(RuntimeError):
-                    Tidl(artifacts_dir=art)
+                with patch("tidl.runtime_access_check", return_value=(True, None)):
+                    fake_ort.InferenceSession = _DropSession
+                    with self.assertRaises(RuntimeError):
+                        Tidl(artifacts_dir=art)
 
-                fallback_disabled = []
+                    fallback_disabled = []
 
-                class _IO:
-                    def __init__(self, name):
-                        self.name = name
+                    class _IO:
+                        def __init__(self, name):
+                            self.name = name
 
-                class _GoodSession:
-                    def __init__(self, model, sess_options=None, providers=None, provider_options=None):
-                        assert providers[0] == "TIDLExecutionProvider"
-                        assert provider_options[0]["platform"] == "J7"
-                        assert provider_options[0]["version"] == "7.2"
-                        assert provider_options[0]["artifacts_folder"] == str(art)
-
-                    def get_providers(self):
-                        return ["TIDLExecutionProvider", "CPUExecutionProvider"]
-
-                    def get_inputs(self):
-                        return [_IO("rgb")]
-
-                    def get_outputs(self):
-                        return [_IO("slots")]
-
-                    def disable_fallback(self):
-                        fallback_disabled.append(True)
-
-                    def run(self, out_names, feed):
-                        assert out_names == ["slots"]
-                        assert feed["rgb"].shape == (1, 3, 192, 256)
-                        return [np.ones((1, 32, 3, 4), dtype=np.float32)]
-
-                fake_ort.InferenceSession = _GoodSession
-                runner = Tidl(artifacts_dir=art)
-                self.assertTrue(fallback_disabled)
-                out = runner.run(np.zeros((1, 3, 192, 256), dtype=np.float32))
-                self.assertIsInstance(out, np.ndarray)
-                self.assertEqual(out.dtype, np.float32)
-                self.assertEqual(out.shape, (1, 32, 3, 4))
-
-                with self.assertRaises(ValueError):
-                    runner.run(np.zeros((1, 3, 64, 64), dtype=np.float32))
-                with self.assertRaises(ValueError):
-                    runner.run(np.full((1, 3, 192, 256), np.nan, dtype=np.float32))
-
-                if any((ROOT / "model" / "artifacts").glob("*tidl_net.bin")):
-                    class _DefaultArtSession(_GoodSession):
+                    class _GoodSession:
                         def __init__(self, model, sess_options=None, providers=None, provider_options=None):
                             assert providers[0] == "TIDLExecutionProvider"
-                            assert provider_options[0]["artifacts_folder"] == str(ROOT / "model" / "artifacts")
+                            assert provider_options[0]["platform"] == "J7"
+                            assert provider_options[0]["version"] == "7.2"
+                            assert provider_options[0]["artifacts_folder"] == str(art)
 
-                    fake_ort.InferenceSession = _DefaultArtSession
-                    self.assertEqual(Engine("auto").name, "TIDL EP")
+                        def get_providers(self):
+                            return ["TIDLExecutionProvider", "CPUExecutionProvider"]
+
+                        def get_inputs(self):
+                            return [_IO("rgb")]
+
+                        def get_outputs(self):
+                            return [_IO("slots")]
+
+                        def disable_fallback(self):
+                            fallback_disabled.append(True)
+
+                        def run(self, out_names, feed):
+                            assert out_names == ["slots"]
+                            assert feed["rgb"].shape == (1, 3, 192, 256)
+                            return [np.ones((1, 32, 3, 4), dtype=np.float32)]
+
+                    fake_ort.InferenceSession = _GoodSession
+                    runner = Tidl(artifacts_dir=art)
+                    self.assertTrue(fallback_disabled)
+                    out = runner.run(np.zeros((1, 3, 192, 256), dtype=np.float32))
+                    self.assertIsInstance(out, np.ndarray)
+                    self.assertEqual(out.dtype, np.float32)
+                    self.assertEqual(out.shape, (1, 32, 3, 4))
+
+                    with self.assertRaises(ValueError):
+                        runner.run(np.zeros((1, 3, 64, 64), dtype=np.float32))
+                    with self.assertRaises(ValueError):
+                        runner.run(np.full((1, 3, 192, 256), np.nan, dtype=np.float32))
+
+                    if any((ROOT / "model" / "artifacts").glob("*tidl_net.bin")):
+                        class _DefaultArtSession(_GoodSession):
+                            def __init__(self, model, sess_options=None, providers=None, provider_options=None):
+                                assert providers[0] == "TIDLExecutionProvider"
+                                assert provider_options[0]["artifacts_folder"] == str(ROOT / "model" / "artifacts")
+
+                        fake_ort.InferenceSession = _DefaultArtSession
+                        self.assertEqual(Engine("auto").name, "TIDL EP")
             finally:
                 if prev_ort is None:
                     sys.modules.pop("onnxruntime", None)
@@ -242,6 +244,64 @@ class TidlChecks(unittest.TestCase):
             next(art.glob("*tidl_io_1.bin")).unlink()
             with self.assertRaisesRegex(RuntimeError, "eksik"):
                 Tidl(artifacts_dir=art)
+
+    def test_aarch64_unprivileged_tidl_prereq_guards(self):
+        with _temp_dir() as tmp:
+            missing_dev = tmp / "no_dev_mem"
+            ok, msg = runtime_access_check(system="Linux", machine="aarch64", mem_device=missing_dev)
+            self.assertFalse(ok)
+            self.assertIn("no_dev_mem", msg or "")
+
+            fake_dev = tmp / "dev_mem"
+            fake_dev.write_bytes(b"")
+            with patch("tidl._can_rw_device", return_value=False):
+                ok, msg = runtime_access_check(system="Linux", machine="aarch64", mem_device=fake_dev, euid=1000)
+                self.assertFalse(ok)
+                self.assertIn("yetki", (msg or "").lower())
+                self.assertIn("euid=1000", msg or "")
+            with patch("tidl._can_rw_device", return_value=True):
+                ok, msg = runtime_access_check(system="Linux", machine="aarch64", mem_device=fake_dev, euid=0)
+                self.assertTrue(ok)
+                self.assertIsNone(msg)
+
+            # x86_64 host emulation and Windows must not be blocked by Linux aarch64 /dev/mem check.
+            self.assertEqual(runtime_access_check(system="Linux", machine="x86_64", mem_device=missing_dev), (True, None))
+            self.assertEqual(runtime_access_check(system="Windows", machine="AMD64", mem_device=missing_dev), (True, None))
+
+        # When Linux aarch64 prerequisite fails, native InferenceSession must never be invoked.
+        fake_ort = types.ModuleType("onnxruntime")
+        fake_ort.get_available_providers = lambda: ["TIDLExecutionProvider", "CPUExecutionProvider"]
+        fake_ort.SessionOptions = lambda: types.SimpleNamespace(log_severity_level=3)
+        fake_ort.InferenceSession = Mock(side_effect=AssertionError("Yerel TIDL kütüphanesi çağrılmamalıydı"))
+        prev_ort = sys.modules.get("onnxruntime")
+        sys.modules["onnxruntime"] = fake_ort
+        try:
+            err_msg = (
+                "TIDL hızlandırıcısı için /dev/mem okuma/yazma yetkisi gerekli (euid=1000); "
+                "yetkisiz kullanıcıda yerel TIDL kütüphanesi çağrılmadı (sessiz CPU geri dönüşü kapalıdır)."
+            )
+            with patch("tidl.runtime_access_check", return_value=(False, err_msg)):
+                self.assertFalse(core._tidl_ready())
+                self.assertEqual(Engine("auto").name, "OpenCV CPU")
+                st = yerli_yerinde_app.StationState(backend="auto")
+                try:
+                    self.assertEqual(st.engine.name, "OpenCV CPU")
+                finally:
+                    st.shutdown()
+                with self.assertRaisesRegex(RuntimeError, r"/dev/mem|yetki"):
+                    Engine("tidl")
+                with self.assertRaisesRegex(RuntimeError, r"/dev/mem|yetki"):
+                    Tidl()
+                tidl_ok, tidl_eng, _det, tidl_msg = o1_hazir.check_tidl_engine()
+                self.assertFalse(tidl_ok)
+                self.assertIsNone(tidl_eng)
+                self.assertIn("/dev/mem", tidl_msg)
+                self.assertEqual(fake_ort.InferenceSession.call_count, 0)
+        finally:
+            if prev_ort is None:
+                sys.modules.pop("onnxruntime", None)
+            else:
+                sys.modules["onnxruntime"] = prev_ort
 
 
 class CompileTidlChecks(unittest.TestCase):
@@ -319,7 +379,7 @@ class SahaCliChecks(unittest.TestCase):
 class AppSecurityChecks(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.server = yerli_yerinde_app.create_server(host="127.0.0.1", port=0, backend="auto")
+        cls.server = yerli_yerinde_app.create_server(host="127.0.0.1", port=0, backend="opencv")
         cls.port = cls.server.server_port
         cls.base = f"http://127.0.0.1:{cls.port}"
         threading.Thread(target=cls.server.serve_forever, daemon=True).start()

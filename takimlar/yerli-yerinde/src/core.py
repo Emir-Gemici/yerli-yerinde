@@ -150,7 +150,11 @@ def _tidl_ready():
         import onnxruntime as ort
     except ImportError:
         return False
-    return "TIDLExecutionProvider" in ort.get_available_providers()
+    if "TIDLExecutionProvider" not in ort.get_available_providers():
+        return False
+    from tidl import runtime_access_check
+    access_ok, _ = runtime_access_check()
+    return access_ok
 
 
 class Engine:

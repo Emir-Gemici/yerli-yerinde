@@ -103,7 +103,7 @@ class ModelChecks(unittest.TestCase):
 class HttpChecks(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.server = create_server(port=0)
+        cls.server = create_server(port=0, backend="opencv")
         cls.url = "http://127.0.0.1:%s" % cls.server.server_port
         threading.Thread(target=cls.server.serve_forever, daemon=True).start()
 

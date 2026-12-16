@@ -10,17 +10,60 @@ import os
 import json
 import hashlib
 from pathlib import Path
+import platform
 
 import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_MODEL = ROOT / "model" / "yerli-yerinde.onnx"
 DEFAULT_ARTIFACTS = ROOT / "model" / "artifacts"
+DEFAULT_MEM_DEVICE = Path("/dev/mem")
 INPUT_NAME = "rgb"
 INPUT_SHAPE = (1, 3, 192, 256)
 OUTPUT_NAME = "slots"
 OUTPUT_SHAPE = (1, 32, 3, 4)
 PROVIDER = "TIDLExecutionProvider"
+
+
+def _can_rw_device(path: Path) -> bool:
+    """Etkili kullanıcı kimliğiyle aygıt okuma/yazma iznini denetler (aygıtı açmaz)."""
+    if os.access in getattr(os, "supports_effective_ids", set()):
+        return bool(os.access(path, os.R_OK | os.W_OK, effective_ids=True))
+    return bool(os.access(path, os.R_OK | os.W_OK))
+
+
+def runtime_access_check(
+    *,
+    system: str | None = None,
+    machine: str | None = None,
+    mem_device: Path = DEFAULT_MEM_DEVICE,
+    euid: int | None = None,
+) -> tuple[bool, str | None]:
+    """Linux aarch64 (O1) üzerinde yerel TIDL kütüphanesine girmeden önce cihaz erişimini denetler.
+
+    Yalnız Linux aarch64/arm64 ortamında çalışır; x86 emülasyonu ve diğer hostları kısıtlamaz.
+    """
+    sys_name = platform.system() if system is None else system
+    arch = (platform.machine() if machine is None else machine).lower()
+    if sys_name != "Linux" or arch not in ("aarch64", "arm64"):
+        return True, None
+    if not mem_device.exists():
+        return (
+            False,
+            f"TIDL donanım bellek aygıtı ({mem_device}) bulunamadı; "
+            "yerel TIDL kütüphanesi çağrılmadı (sessiz CPU geri dönüşü kapalıdır). "
+            "Referans O1 ortamını kontrol edin veya CPU için --backend opencv kullanın.",
+        )
+    if _can_rw_device(mem_device):
+        return True, None
+    uid = os.geteuid() if (euid is None and hasattr(os, "geteuid")) else euid
+    uid_note = f" (euid={uid})" if uid is not None else ""
+    return (
+        False,
+        f"TIDL hızlandırıcısı için {mem_device} okuma/yazma yetkisi gerekli{uid_note}; "
+        "yetkisiz kullanıcıda yerel TIDL kütüphanesi çağrılmadı (sessiz CPU geri dönüşü kapalıdır). "
+        "O1'de TIDL için yetkili oturum (sudo) kullanın veya CPU için --backend opencv seçin.",
+    )
 
 
 def artifact_checksums(directory: Path) -> dict[str, str]:
@@ -94,6 +137,10 @@ class Tidl:
                 "Standart PyPI onnxruntime yerine TI SDK 11.0 / t3-onnxruntime kullanın; "
                 "sessiz CPU geri dönüşü kapalıdır."
             )
+
+        access_ok, access_err = runtime_access_check()
+        if not access_ok:
+            raise RuntimeError(access_err)
 
         tools_path = (
             os.environ.get("TIDL_TOOLS_PATH", "")
