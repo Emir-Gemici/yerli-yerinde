@@ -23,7 +23,7 @@ Amaç, paket kapanmadan operatöre anlaşılır ve doğrudan uygulanabilir bir d
   2. **Yerel tarayıcı kamerası (`getUserMedia`)** · Yalnızca yerel `127.0.0.1` sunucusuna bellek içi JPEG kare gönderir. Uzaktan O1 erişiminde SSH port yönlendirmesiyle tüm hizalama ve çıkarım O1 üzerinde çalışır.
   3. **Etkileşimli sentetik prova (`model/prova/`)** · Kamera izni istemeden 6 sentetik senaryo (`ok`, `missing`, `extra`, `swap`, `wrong`, `mixed`) ve hücre düzenleme ile gerçek motoru sınar.
 
-Fiziksel T3 Gemstone O1 üzerinde 288 çiftlik çevrimdışı CPU, TIDL ve yerel resmî betik ölçümleri tamamlanmıştır ([docs/olcum-o1/ozet.json](docs/olcum-o1/ozet.json)). Fiziksel düzenek fotoğrafı ve canlı kamera / video kaydı henüz eklenmedi. Gerçek kamera saha adımları [docs/SAHA.md](docs/SAHA.md), O1 kurulumu ve kart ölçümleri [docs/O1.md](docs/O1.md) dosyasındadır.
+Fiziksel T3 Gemstone O1 üzerinde 288 çiftlik çevrimdışı CPU, TIDL ve yerel resmî betik ölçümleri tamamlanmıştır ([docs/olcum-o1/ozet.json](docs/olcum-o1/ozet.json)). Güncel `bcefdda` sürümünde yerel `127.0.0.1` SSH tüneliyle canlı O1 `TIDL EP` bağlantısında basılı mat A4 altlık ve gerçek parçalarla yapılan kullanıcı gözleminde eksik göz ve yer değişimi/taşıma tespiti teyit edilmiştir; ancak bu gözlem bağımsız sayısal saha doğruluk ölçümü veya yayınlanmış demo videosu değildir ve uzaktan tünel videosunun organizasyon kabulü kesinleşmemiştir. Gerçek kamera saha adımları [docs/SAHA.md](docs/SAHA.md), O1 kurulumu ve kart ölçümleri [docs/O1.md](docs/O1.md) dosyasındadır.
 
 ## Kurulum ve çalıştırma
 
@@ -89,7 +89,7 @@ Kart kontrolünde hata alırsanız [çıkış kodları tablosuna](docs/O1.md#tek
 
 ## Sonuçlar
 
-Aşağıdaki ölçümler hem bilgisayar CPU / TI SDK 11.0 AM67A INT16 host emülasyonu hem de fiziksel **T3 Gemstone O1** kartı (`Linux/aarch64`, `J722S`, `Ubuntu 22.04.5 LTS`, `t3-gem-o1-edgeai 11.0-3`, `arm-tidl-j722s 11.0.0-2`, `t3-onnxruntime 1.15.0-3`, temiz `faba859` sürümü) üzerindeki **3 seri tur** sonuçlarını içerir ([docs/olcum-o1/ozet.json](docs/olcum-o1/ozet.json)). Fiziksel kamera saha çekimi ve canlı video kaydı henüz yapılmamıştır.
+Aşağıdaki ölçümler hem bilgisayar CPU / TI SDK 11.0 AM67A INT16 host emülasyonu hem de fiziksel **T3 Gemstone O1** kartı (`Linux/aarch64`, `J722S`, `Ubuntu 22.04.5 LTS`, `t3-gem-o1-edgeai 11.0-3`, `arm-tidl-j722s 11.0.0-2`, `t3-onnxruntime 1.15.0-3`, temiz `faba859` sürümü) üzerindeki **3 seri tur** sonuçlarını içerir ([docs/olcum-o1/ozet.json](docs/olcum-o1/ozet.json)). Bağımsız sayısal saha ölçümü ([docs/SAHA.md](docs/SAHA.md)) ve yayınlanmış kesintisiz demo videosu henüz eklenmemiştir.
 
 | Sınama | Kapsam | Hata makro F1 | 12/12 tam eşleşme | Kaçan kit | Yanlış alarm |
 |---|---|---:|---:|---:|---:|
@@ -122,7 +122,7 @@ Aşağıdaki ölçümler hem bilgisayar CPU / TI SDK 11.0 AM67A INT16 host emül
 
 ## Demo videosu
 
-Fiziksel T3 Gemstone O1 üzerinde canlı video henüz çekilmedi. Kart ve kamera kurulumu tamamlandığında [65 saniyelik tek çekim planı](docs/TESLIM.md) ile [gerçek kamera saha protokolü](docs/SAHA.md) uygulanarak eklenecektir.
+Yayınlanmış kesintisiz demo videosu henüz eklenmedi. `bcefdda` üzerinde yerel `127.0.0.1` SSH tüneliyle fiziksel O1 `TIDL EP` canlı bağlantısında basılı A4 altlık ve gerçek parçalarla eksik göz ve takas/taşıma gözlemlenmiş olsa da bağımsız sayısal saha kaydı yoktur ve uzaktan tünel videosunun organizasyon kabulü kesin değildir; nihai video bağlantısı hazır olduğunda [65 saniyelik tek çekim planı](docs/TESLIM.md) ve [saha protokolü](docs/SAHA.md) doğrultusunda eklenecektir.
 
 ## Bu yarışmadaki katkı
 
