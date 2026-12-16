@@ -2,7 +2,7 @@
 
 Ağ, AM67A hedefi için TI araçlarıyla derlendi. Seçilen **INT16** dosyaları [model/artifacts](../model/artifacts/) altında. Kartta yeniden derleme gerekmez. [Kurulum ve karşılaştırma komutları](O1.md) ile [ölçüm verileri](olcum-pc/tidl-emulasyon.json) birlikte kullanılabilir.
 
-**Ölçüm ortamı** Ubuntu 22.04 x86-64, TI Edge AI araçları `11_00_06_00`, ONNX Runtime TIDL `1.15.0`, hedef `SOC=am67a`, C7x firmware `11_00_00_00`. Bu sonuçlar bilgisayarda TIDL emülasyonuyla alındı. O1 üzerinde fiziksel çıkarım, hız ve enerji tüketimi henüz ölçülmedi.
+**Ölçüm ortamı** Aşağıdaki altı derleme adayının karşılaştırması Ubuntu 22.04 x86-64, TI Edge AI araçları `11_00_06_00`, ONNX Runtime TIDL `1.15.0`, hedef `SOC=am67a`, C7x firmware `11_00_00_00` üzerinde host emülasyonuyla alınmıştır ([olcum-pc/tidl-emulasyon.json](olcum-pc/tidl-emulasyon.json)). Seçilen **INT16 (`accuracy_level=0`, 50/1)** dosyaları ayrıca fiziksel T3 Gemstone O1 kartında (`faba859`, aynı 288 sabit çift × 3 seri tur, [olcum-o1/ozet.json](olcum-o1/ozet.json)) doğrulanmıştır: `TIDL EP` medyan `55,63` ms (`55,52–56,31`, p95 `56,22` ms, `17,98` çift/sn), O1 `OpenCV CPU` medyan `83,75` ms (`83,11–85,27`, p95 `84,82` ms, `11,94` çift/sn; `1,51×` hızlanma), yerel kartta internetsiz `olcum/calistir.py` medyan `55,69` ms (`basarili`, jüri kararı değildir) ve tüm 3 turda `0 / 3.456` göz farkı ölçülmüştür. Sıcaklık, enerji/güç tüketimi ve canlı kamera testi henüz ölçülmemiştir.
 
 ## Model neden değişti?
 

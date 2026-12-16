@@ -17,6 +17,8 @@ python3 training/compile_tidl.py --dry-run --frames 50
 
 [TIDL emülasyon kaydı](olcum-pc/tidl-emulasyon.json) derleme seçeneklerini ve CPU ile karşılaştırmayı içerir. [C7x derlemesi](TIDL.md) için üç ardışık havuzlama katmanına geçildi. Önceki tahminlerle tüm 3.456 göz eşleşti.
 
+Fiziksel T3 Gemstone O1 (`Linux/aarch64`, `J722S`, `Ubuntu 22.04.5 LTS`, `t3-gem-o1-edgeai 11.0-3`, temiz `faba859` sürümü) üzerindeki 3 seri turluk doğrulama [olcum-o1/ozet.json](olcum-o1/ozet.json) altındadır. Aynı 288 sabit çift (3.456 göz) üzerinde zorunlu soğuma veya sıcaklık/güç kaydı olmadan seri koşulan 3 turda O1 CPU medyan `83,75` ms (`83,11–85,27`), O1 `TIDL EP` medyan `55,63` ms (`55,52–56,31`, `1,51×` hızlanma) ve yerel kartta internetsiz `olcum/calistir.py` medyan `55,69` ms (`55,67–56,12`, `basarili`, jüri kararı değildir) ölçüldü; tüm 3 turda CPU, TIDL, resmî betik ve PC kaydı arasında `0 / 3.456` göz farkı korundu. Canlı kamera ve video kaydı henüz yapılmadı.
+
 ## Ölçüm tasarımı
 
 - Dosya yükleme ve JPEG çözme bittikten sonra sayaç başlar. İki görüntünün beyaz dengesi, iki ağ çalıştırması, vektörlerin normalizasyonu ve sınıf kararı ölçülür. İlk beş ısınma geçişi, disk işlemleri, kamera hizalama, arayüz ve düzeltme cümleleri süreye girmez.

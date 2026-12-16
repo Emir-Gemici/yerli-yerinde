@@ -23,7 +23,7 @@ Amaç, paket kapanmadan operatöre anlaşılır ve doğrudan uygulanabilir bir d
   2. **Yerel tarayıcı kamerası (`getUserMedia`)** · Yalnızca yerel `127.0.0.1` sunucusuna bellek içi JPEG kare gönderir. Uzaktan O1 erişiminde SSH port yönlendirmesiyle tüm hizalama ve çıkarım O1 üzerinde çalışır.
   3. **Etkileşimli sentetik prova (`model/prova/`)** · Kamera izni istemeden 6 sentetik senaryo (`ok`, `missing`, `extra`, `swap`, `wrong`, `mixed`) ve hücre düzenleme ile gerçek motoru sınar.
 
-Fiziksel O1 düzeneği fotoğrafı ve kart üzerindeki gerçek ölçüm, kart erişimi ile saha kurulumu tamamlandığında eklenecektir. Gerçek kamera saha adımları [docs/SAHA.md](docs/SAHA.md), O1 kurulumu [docs/O1.md](docs/O1.md) dosyasındadır.
+Fiziksel T3 Gemstone O1 üzerinde 288 çiftlik çevrimdışı CPU, TIDL ve yerel resmî betik ölçümleri tamamlanmıştır ([docs/olcum-o1/ozet.json](docs/olcum-o1/ozet.json)). Fiziksel düzenek fotoğrafı ve canlı kamera / video kaydı henüz eklenmedi. Gerçek kamera saha adımları [docs/SAHA.md](docs/SAHA.md), O1 kurulumu ve kart ölçümleri [docs/O1.md](docs/O1.md) dosyasındadır.
 
 ## Kurulum ve çalıştırma
 
@@ -89,22 +89,30 @@ Kart kontrolünde hata alırsanız [çıkış kodları tablosuna](docs/O1.md#tek
 
 ## Sonuçlar
 
-Aşağıdaki ölçümler bilgisayar CPU ve TI SDK 11.0 AM67A INT16 host emülasyonu ortamlarında yapılmıştır. Fiziksel T3 Gemstone O1 kartı ve gerçek kamera saha ölçümleri kart erişimi sonrasında eklenecektir.
+Aşağıdaki ölçümler hem bilgisayar CPU / TI SDK 11.0 AM67A INT16 host emülasyonu hem de fiziksel **T3 Gemstone O1** kartı (`Linux/aarch64`, `J722S`, `Ubuntu 22.04.5 LTS`, `t3-gem-o1-edgeai 11.0-3`, `arm-tidl-j722s 11.0.0-2`, `t3-onnxruntime 1.15.0-3`, temiz `faba859` sürümü) üzerindeki **3 seri tur** sonuçlarını içerir ([docs/olcum-o1/ozet.json](docs/olcum-o1/ozet.json)). Fiziksel kamera saha çekimi ve canlı video kaydı henüz yapılmamıştır.
 
 | Sınama | Kapsam | Hata makro F1 | 12/12 tam eşleşme | Kaçan kit | Yanlış alarm |
 |---|---|---:|---:|---:|---:|
-| Ana test seti (OpenCV CPU, Win x86-64) | 288 çift (3.456 göz) | %99,29 | 282 / 288 | 3 / 216 | 0 / 72 |
+| Ana test seti (PC CPU ve fiziksel O1 CPU / TIDL / yerel resmî) | 288 çift (3.456 göz) | %99,29 | 282 / 288 | 3 / 216 | 0 / 72 |
 | Aynı 288 çiftte piksel farkı taban çizgisi | 288 çift (3.456 göz) | %73,31 | — | — | — |
 | Zor sentetik ayrık set ([ayri-test.json](docs/olcum-pc/ayri-test.json)) | 120 çift (yarı çözünürlük, sert gölge, JPEG) | %98,04 | 113 / 120 | 2 / 90 | 3 / 30 |
-| Kör sentetik kamera sınaması (CPU ve TIDL INT16) | 240 çift (720p/1080p, 8 yeni nesne) | %99,92 | 239 / 240 | 0 / 160 | 0 / 80 |
+| Kör sentetik kamera sınaması (CPU ve TIDL INT16 emülasyon) | 240 çift (720p/1080p, 8 yeni nesne) | %99,92 | 239 / 240 | 0 / 160 | 0 / 80 |
 
-**Hız ve TIDL eşitliği** · Windows x86-64 OpenCV 5.0 CPU üzerinde kaydedilen `evaluate.py` koşusunda ([sonuc.json](docs/olcum-pc/sonuc.json), 5 ısınma sonrası çift başına `encode(ref) + encode(now) + classify()`, `compare()` hariç) ana 288 çiftte ortalama süre `17,36` ms, p95 `22,21` ms ve saniyede `57,59` çift ölçüldü. [EYLEM.md](docs/EYLEM.md) içindeki `7,711 → 7,751` ms kaydı yalnızca `ORIG → V2` `compare()` ek yükünü ayırmak için yapılan ayrı bir PC CPU koşusudur; iki ayrı PC koşusu arasında hızlanma iddiası kurulmaz ve ikisi de fiziksel O1 hızını temsil etmez. TI SDK 11.0 INT16 host emülasyonu hem ana 288 çiftte (`0 / 3.456` göz farkı) hem de 240 çiftlik kör sentetik kamera sınamasında (`0 / 2.880` göz farkı, `0 / 240` eylem farkı) OpenCV CPU ile birebir aynı kararları verdi. [Altı derleme seçeneği ve ölçüm ortamı](docs/TIDL.md) · [Kör sentetik kamera raporu](docs/kor-kamera/RAPOR.md)
+### Fiziksel T3 Gemstone O1 ölçümü (3 seri tur, aynı 288 çift / 3.456 göz, `faba859`)
+
+| Koşu (aynı 288 sabit çift × 3 seri tur) | Motor | Hata makro F1 | 12/12 tam | Ort. süre medyan (aralık) | p95 medyan (aralık) | Çift/sn medyan (aralık) |
+|---|---|---:|---:|---:|---:|---:|
+| `src/kart_olc.py` (O1 CPU) | `OpenCV CPU` | %99,29 | 282 / 288 | `83,75` ms (`83,11–85,27`) | `84,82` ms (`84,37–89,42`) | `11,94` (`11,73–12,03`) |
+| `src/kart_olc.py` (O1 TIDL, 16/16 INT16) | `TIDL EP` | %99,29 | 282 / 288 | **`55,63` ms** (`55,52–56,31`) | **`56,22` ms** (`56,09–57,17`) | **`17,98`** (`17,76–18,01`) |
+| Yerel `olcum/calistir.py` (`internetsiz`, `basarili`) | `TIDL EP` | %99,29 | 282 / 288 | `55,69` ms (`55,67–56,12`) | `56,37` ms (`56,33–59,05`) | `17,96` (`17,82–17,96`) |
+
+**Hız, eşitlik ve ölçüm kapsamı** · Fiziksel O1 üzerinde `TIDL EP`, aynı karttaki `OpenCV CPU` yoluna göre medyan **`1,51×`** hızlanma (`1,49×–1,51×`; `83,75 → 55,63` ms) sağladı. Yerel kartta internetsiz çalıştırılan `olcum/calistir.py` üç turda da `basarili` döndü (kurulum medyan `10,49` sn [`10,44–14,41`], çalıştırma medyan `35,87` sn [`35,87–36,11`]). Tüm 3 turda `O1 CPU`, `O1 TIDL`, yerel `olcum/calistir.py` ve PC kaydı arasında `tests/sonuc_kontrolu.py --birebir` ile **`0 / 3.456` göz farkı** doğrulandı. Turlar aynı 288 sabit çift üzerinde **seri (ardışık)** koşulmuştur (`3×288` ayrı veri seti değildir); turlar arasında zorunlu soğuma aralığı, sıcaklık veya güç kaydı alınmamıştır. `olcum/calistir.py` sonuçları `faba859` temiz sürümünde yerel kartta bizim çalıştırdığımız doğrulama koşularıdır ve **jüri kararı değildir**. Bilgisayar tarafında kaydedilen Windows x86-64 OpenCV 5.0 CPU `evaluate.py` koşusu ([sonuc.json](docs/olcum-pc/sonuc.json), `encode(ref) + encode(now) + classify()`, `compare()` hariç: ort. `17,36` ms, p95 `22,21` ms, `57,59` çift/sn) ile [EYLEM.md](docs/EYLEM.md) içindeki ayrı PC CPU `compare()` ek yükü ölçümü (`7,711 → 7,751` ms) birbirinden bağımsız PC koşularıdır ve fiziksel O1 hızını temsil etmez. TI SDK 11.0 INT16 host emülasyonu da 240 çiftlik kör sentetik kamera sınamasında (`0 / 2.880` göz farkı, `0 / 240` eylem farkı) OpenCV CPU ile birebir eşleşti. [Altı derleme seçeneği ve ölçüm ortamı](docs/TIDL.md) · [Kör sentetik kamera raporu](docs/kor-kamera/RAPOR.md)
 
 **Tek örnek eşleşmesi ve aynı sınıf kabulü farkı** · Model, her gözü referanstaki birebir aynı parçanın görünümüyle eşleştirir. Bu sayede eşit parça sayılı dizilimlerde yer değiştiren parçaları yakalar. Prova görsellerinde 66 ikili takas ve taşıma denemesinin tamamı doğru düzeltmeyi verdi. Buna karşılık aynı parça sınıfından farklı kasa, renk veya boyutta bileşenleri "sağlam" kabul etmek tek örnek eşleşmesinin kapsamı dışındadır. [72 çiftlik `farkli_kare` ek deneyinde](docs/DENEY.md#aynı-sınıftan-farklı-parçalar) farklı örnekleri aynı sınıf sayan kural altında sağlam kabul edilen 18 kitin tamamı uyarı aldı.
 
 **Hata analizi** · Ana 288 çiftteki 6 göz hatasının tamamı yanlış parçanın kabul edilmesiydi. 3 kitte tek hata buydu, kalan 3 kit başka hataları sayesinde uyarı aldı. 240 çiftlik kör kamera sınamasında 24 olumsuz kontrol karesinin tamamı (`24 / 24`) reddedildi.
 
-[Ölçüm dosyası](docs/olcum-pc/sonuc.json) · [Her örneğin tahmini](docs/olcum-pc/ayrinti.json) · [İki koşuyu doğrulama](docs/O1.md#iki-çalıştırma-arasındaki-farkı-bulma) · [Doğrudan eylem eşleştirme](docs/EYLEM.md) · [Veri ayrımı, deneyi tekrarlama ve sınırlar](docs/DENEY.md) · [Kör sentetik kamera raporu](docs/kor-kamera/RAPOR.md)
+[Fiziksel O1 ölçüm özeti](docs/olcum-o1/ozet.json) · [PC ölçüm dosyası](docs/olcum-pc/sonuc.json) · [Her örneğin tahmini](docs/olcum-pc/ayrinti.json) · [İki koşuyu doğrulama](docs/O1.md#iki-çalıştırma-arasındaki-farkı-bulma) · [Doğrudan eylem eşleştirme](docs/EYLEM.md) · [Veri ayrımı, deneyi tekrarlama ve sınırlar](docs/DENEY.md) · [Kör sentetik kamera raporu](docs/kor-kamera/RAPOR.md)
 
 ## Demo videosu
 
