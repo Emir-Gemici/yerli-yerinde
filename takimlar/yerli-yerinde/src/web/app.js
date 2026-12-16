@@ -1288,6 +1288,7 @@
     app.browserLastVideoAdvanceAt = nowMs;
 
     app.browserBusy = true;
+    const reqStartMs = performance.now();
     const controller = new AbortController();
     app.browserAbort = controller;
     try {
@@ -1379,7 +1380,8 @@
       if (app.browserAbort === controller) app.browserAbort = null;
       if (reqId === app.browserReqId) app.browserBusy = false;
       if (app.browserRunning && streamId === app.browserStreamId && reqId === app.browserReqId) {
-        scheduleBrowserFrame(110);
+        const elapsedMs = performance.now() - reqStartMs;
+        scheduleBrowserFrame(Math.max(25, Math.round(110 - elapsedMs)));
       }
     }
   }
@@ -1438,6 +1440,7 @@
     if (!app.state || !app.state.usb_active || app.usbBusy) return;
     const runId = app.usbRunId;
     app.usbBusy = true;
+    const reqStartMs = performance.now();
     const controller = new AbortController();
     app.usbAbort = controller;
     try {
@@ -1491,7 +1494,10 @@
     } finally {
       if (app.usbAbort === controller) app.usbAbort = null;
       if (runId === app.usbRunId) app.usbBusy = false;
-      if (app.state && app.state.usb_active && runId === app.usbRunId) scheduleUsbStep(110);
+      if (app.state && app.state.usb_active && runId === app.usbRunId) {
+        const elapsedMs = performance.now() - reqStartMs;
+        scheduleUsbStep(Math.max(25, Math.round(110 - elapsedMs)));
+      }
     }
   }
 

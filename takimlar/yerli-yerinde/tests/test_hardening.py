@@ -1,6 +1,7 @@
 """Regression tests for TIDL fail-fast, compile_tidl, saha CLI, HTTP hardening, and splits."""
 from contextlib import contextmanager
 import hashlib
+import http.client
 import json
 from pathlib import Path
 import shutil
@@ -25,6 +26,7 @@ sys.path.insert(0, str(ROOT / "training"))
 import app as yerli_yerinde_app  # noqa: E402
 import bench  # noqa: E402
 import compile_tidl  # noqa: E402
+import core  # noqa: E402
 from core import Engine, MARKERS, demo, read_bgr  # noqa: E402
 import evaluate  # noqa: E402
 from tidl import Tidl, artifact_checksums  # noqa: E402
@@ -804,6 +806,71 @@ class AppSecurityChecks(unittest.TestCase):
         finally:
             yerli_yerinde_app.align = orig_align
             self._req("/api/mode", "POST", {"mode": "demo"})
+
+    def test_coarse_to_fine_align_fallback_and_http11_keepalive(self):
+        ref_ok, now_mixed = demo("mixed")
+        p1024 = cv2.resize(make_photo(now_mixed, skew=False), (1024, 724), interpolation=cv2.INTER_AREA)
+        tilted = cv2.resize(make_photo(now_mixed, skew=True), (1024, 724), interpolation=cv2.INTER_AREA)
+        dark = np.clip(p1024.astype(np.float32) * 0.50, 0, 255).astype(np.uint8)
+        ok_jpg, buf = cv2.imencode(".jpg", cv2.GaussianBlur(p1024, (5, 5), 1.5), [int(cv2.IMWRITE_JPEG_QUALITY), 45])
+        self.assertTrue(ok_jpg)
+        blur_q45 = cv2.imdecode(buf, cv2.IMREAD_COLOR)
+
+        eng = self.server.state.engine
+        ref_c = eng.encode(ref_ok)
+        exp_states = [c["state"] for c in core.compare(ref_c, eng.encode(now_mixed))["cells"]]
+        for label, img in [("1024", p1024), ("tilt", tilted), ("dark", dark), ("blur_q45", blur_q45)]:
+            with self.subTest(case=label):
+                warped = core.align(img)
+                self.assertEqual(warped.shape, (576, 768, 3))
+                got_states = [c["state"] for c in core.compare(ref_c, eng.encode(warped))["cells"]]
+                self.assertEqual(got_states, exp_states)
+
+        # Negative controls still rejected
+        occ = p1024.copy()
+        occ[10:120, 10:120] = 40
+        tiny = np.full((720, 1280, 3), 80, np.uint8)
+        tiny[275:445, 520:760] = cv2.resize(p1024, (240, 170), interpolation=cv2.INTER_AREA)
+        too_dark = np.clip(p1024.astype(np.float32) * 0.22, 0, 255).astype(np.uint8)
+        for neg_label, neg_img in [("occ", occ), ("tiny", tiny), ("too_dark", too_dark)]:
+            with self.subTest(neg=neg_label):
+                with self.assertRaises(ValueError):
+                    core.align(neg_img)
+
+        # Coarse miss automatically falls back to full-res _detect_markers
+        calls = []
+        orig_detect = core._detect_markers
+
+        def _miss_coarse(gray):
+            calls.append(gray.shape[:2])
+            if max(gray.shape[:2]) <= 640:
+                return (), None
+            return orig_detect(gray)
+
+        with patch.object(core, "_detect_markers", side_effect=_miss_coarse):
+            warped_fb = core.align(p1024)
+        self.assertEqual(warped_fb.shape, (576, 768, 3))
+        self.assertEqual(len(calls), 2)
+        self.assertLessEqual(max(calls[0]), 640)
+        self.assertEqual(calls[1], (724, 1024))
+
+        # HTTP/1.1 persistent keep-alive reuses a single TCP connection cleanly, 403 still closes
+        self.assertEqual(yerli_yerinde_app.YerliYerindeHandler.protocol_version, "HTTP/1.1")
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        try:
+            for _ in range(3):
+                conn.request("GET", "/api/state")
+                resp = conn.getresponse()
+                body = json.loads(resp.read().decode("utf-8"))
+                self.assertEqual(resp.status, 200)
+                self.assertEqual(resp.version, 11)
+                self.assertIn("engine_name", body)
+            conn.request("POST", "/api/mode", body=b'{"mode":"demo"}', headers={"Content-Type": "application/json", "Origin": "https://evil.example"})
+            r403 = conn.getresponse()
+            r403.read()
+            self.assertEqual(r403.status, 403)
+        finally:
+            conn.close()
 
 
 class BenchSplitChecks(unittest.TestCase):

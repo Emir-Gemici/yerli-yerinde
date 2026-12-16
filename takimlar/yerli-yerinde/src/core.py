@@ -13,32 +13,31 @@ STATES = ("ok", "missing", "extra", "wrong")
 MARKERS = {7: (9, 9), 13: (268, 9), 27: (268, 181), 41: (9, 181)}
 THRESHOLD = .20
 _SHAPE_Y, _SHAPE_X = np.mgrid[0:58, 0:58].astype(np.float32)
+_ARUCO_LOCAL = threading.local()
+_SUBPIX_CRITERIA = (cv2.TERM_CRITERIA_EPS + cv2.TERM_CRITERIA_MAX_ITER, 15, 0.05)
 cv2.setNumThreads(2)
 
 
-def read_bgr(path):
-    """Use pathlib for Windows paths containing characters outside the active code page."""
-    source = Path(path)
-    data = np.frombuffer(source.read_bytes(), dtype=np.uint8)
-    image = cv2.imdecode(data, cv2.IMREAD_COLOR) if data.size else None
-    if image is None:
-        raise ValueError(f"Okunamayan görüntü: {source.name}")
-    return image
-
-
-def align(bgr_frame):
-    """Read all four known markers and warp the measured A4 plane to 4x3 cells."""
-    if bgr_frame is None or bgr_frame.ndim != 3 or bgr_frame.shape[2] != 3:
-        raise ValueError("Kameradan geçerli renkli kare alınamadı.")
-    gray = cv2.cvtColor(bgr_frame, cv2.COLOR_BGR2GRAY)
+def _detect_markers(gray):
     ar = getattr(cv2, "aruco", None)
     if ar is None:
         raise ValueError("ArUco desteği yok. Projenin OpenCV sürümünü kurun.")
-    dictionary = ar.getPredefinedDictionary(ar.DICT_4X4_50)
-    if hasattr(ar, "ArucoDetector"):
-        corners, ids, _ = ar.ArucoDetector(dictionary).detectMarkers(gray)
+    det = getattr(_ARUCO_LOCAL, "detector", None)
+    dic = getattr(_ARUCO_LOCAL, "dictionary", None)
+    if dic is None:
+        dic = ar.getPredefinedDictionary(ar.DICT_4X4_50)
+        _ARUCO_LOCAL.dictionary = dic
+        if hasattr(ar, "ArucoDetector"):
+            det = ar.ArucoDetector(dic)
+            _ARUCO_LOCAL.detector = det
+    if det is not None:
+        corners, ids, _ = det.detectMarkers(gray)
     else:
-        corners, ids, _ = ar.detectMarkers(gray, dictionary)
+        corners, ids, _ = ar.detectMarkers(gray, dic)
+    return corners, ids
+
+
+def _align_from_corners(bgr_frame, corners, ids):
     found = {}
     for idx, points in zip([] if ids is None else ids.flatten(), corners):
         if idx in MARKERS:
@@ -71,6 +70,45 @@ def align(bgr_frame):
     if level.min() < 70 or (edges < level[:, None, None] * .73).mean((1, 2)).max() > .13:
         raise ValueError("Göz sınırları kapalı veya ışık yetersiz. Parçaları ortalayın.")
     return result
+
+
+def read_bgr(path):
+    """Use pathlib for Windows paths containing characters outside the active code page."""
+    source = Path(path)
+    data = np.frombuffer(source.read_bytes(), dtype=np.uint8)
+    image = cv2.imdecode(data, cv2.IMREAD_COLOR) if data.size else None
+    if image is None:
+        raise ValueError(f"Okunamayan görüntü: {source.name}")
+    return image
+
+
+def align(bgr_frame):
+    """Read all four known markers and warp the measured A4 plane to 4x3 cells."""
+    if bgr_frame is None or bgr_frame.ndim != 3 or bgr_frame.shape[2] != 3:
+        raise ValueError("Kameradan geçerli renkli kare alınamadı.")
+    gray = cv2.cvtColor(bgr_frame, cv2.COLOR_BGR2GRAY)
+    h_img, w_img = gray.shape[:2]
+    if max(h_img, w_img) > 640:
+        sw, sh = w_img // 2, h_img // 2
+        small = cv2.resize(gray, (sw, sh), interpolation=cv2.INTER_AREA)
+        c_corners, c_ids = _detect_markers(small)
+        if c_ids is not None:
+            flat_ids = [int(i) for i in c_ids.flatten() if int(i) in MARKERS]
+            if len(flat_ids) == 4 and len(set(flat_ids)) == 4:
+                sx, sy = w_img / float(sw), h_img / float(sh)
+                refined = []
+                for pts in c_corners:
+                    p = pts.reshape(4, 2).astype(np.float32)
+                    p[:, 0] *= sx
+                    p[:, 1] *= sy
+                    p = cv2.cornerSubPix(gray, p, (5, 5), (-1, -1), _SUBPIX_CRITERIA)
+                    refined.append(p.reshape(1, 4, 2))
+                try:
+                    return _align_from_corners(bgr_frame, refined, c_ids)
+                except ValueError:
+                    pass
+    corners, ids = _detect_markers(gray)
+    return _align_from_corners(bgr_frame, corners, ids)
 
 
 def cut(grid):

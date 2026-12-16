@@ -298,13 +298,13 @@ class StationState:
                 "Bu oturum için referans alınmadı. Önceki oturumun referansı otomatik kullanılmaz; "
                 "doğru dizilişi kurup 'Referans Al' düğmesine basın."
             )
-            now_img = encode_jpeg_data_url(self.now_grid) if include_now else None
+            now_img = encode_jpeg_data_url(self.now_grid, quality=74) if include_now else None
             decision = None
         elif foreign_ref:
             if self.status in ("no_markers", "moving", "stale_frame", "no_reference"):
                 status = self.status
                 message = self.message
-                now_img = encode_jpeg_data_url(self.now_grid) if include_now else None
+                now_img = encode_jpeg_data_url(self.now_grid, quality=74) if include_now else None
             elif self.mode == "browser":
                 status = "camera_idle"
                 message = "Tarayıcı kamerası kapalı. Başlatmak için düğmeye basın."
@@ -324,7 +324,7 @@ class StationState:
         else:
             status = self.status
             message = self.message
-            now_img = encode_jpeg_data_url(self.now_grid) if include_now else None
+            now_img = encode_jpeg_data_url(self.now_grid, quality=74) if include_now else None
             decision = self.last_decision
 
         return {
@@ -1202,6 +1202,14 @@ class YerliYerindeServer(ThreadingHTTPServer):
 
 class YerliYerindeHandler(BaseHTTPRequestHandler):
     server: YerliYerindeServer
+    protocol_version = "HTTP/1.1"
+
+    def setup(self) -> None:
+        super().setup()
+        try:
+            self.connection.settimeout(30.0)
+        except OSError:
+            pass
 
     def log_message(self, format: str, *args) -> None:  # noqa: A002
         return
