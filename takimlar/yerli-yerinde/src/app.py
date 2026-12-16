@@ -11,6 +11,7 @@ import ipaddress
 import json
 import mimetypes
 from pathlib import Path
+import re
 import sys
 import threading
 import time
@@ -52,6 +53,16 @@ LIVE_DECISION_STALE_SECONDS = 2.0
 USB_FRAME_STALE_SECONDS = 2.0
 USB_DUPLICATE_STALE_SECONDS = 1.2
 USB_FROZEN_IDENTICAL_FRAMES = 15
+CLIENT_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+
+
+def _clean_client_id(raw: object) -> str | None:
+    if raw is None:
+        return None
+    val = str(raw).strip()
+    if not val or not CLIENT_ID_RE.match(val):
+        return None
+    return val
 
 
 def _is_loopback_host(host: str) -> bool:
@@ -129,8 +140,12 @@ class StationState:
         self.ref_captured_at: float | None = None
         self.ref_seq: int = 0
         self.ref_token: str | None = None
+        self.ref_owner: str | None = None
+        self._active_client_id: str | None = None
+        self._last_frame_client_id: str | None = None
         self._mode_gen: int = 0
         self._max_client_seq: int | None = None
+        self._client_max_seq: dict[str, int] = {}
         self._consumed_ref_tokens: list[str] = []
         self.now_grid: np.ndarray | None = None
         self.last_decision: dict | None = None
@@ -175,26 +190,52 @@ class StationState:
     def _bump_mode_gen_locked(self) -> None:
         self._mode_gen += 1
         self._max_client_seq = None
+        self._client_max_seq.clear()
 
-    def _record_ref_locked(self, ref_token: str | None = None) -> None:
+    def _record_ref_locked(
+        self, ref_token: str | None = None, ref_owner: str | None = None
+    ) -> None:
         self.ref_seq += 1
         self.ref_token = ref_token
+        self.ref_owner = ref_owner
         if ref_token:
-            if ref_token not in self._consumed_ref_tokens:
-                self._consumed_ref_tokens.append(ref_token)
+            token_key = f"{ref_owner or ''}:{ref_token}"
+            if token_key not in self._consumed_ref_tokens:
+                self._consumed_ref_tokens.append(token_key)
                 if len(self._consumed_ref_tokens) > 64:
                     self._consumed_ref_tokens = self._consumed_ref_tokens[-64:]
 
     def _accept_client_seq_locked(
-        self, mode_gen: int | None, frame_seq: int | None
+        self,
+        mode_gen: int | None,
+        frame_seq: int | None,
+        client_id: str | None = None,
     ) -> bool:
         if mode_gen is not None and mode_gen != self._mode_gen:
             return False
         if frame_seq is not None:
-            if self._max_client_seq is not None and frame_seq < self._max_client_seq:
-                return False
-            self._max_client_seq = frame_seq
+            if client_id is not None:
+                prev = self._client_max_seq.get(client_id)
+                if prev is not None and frame_seq < prev:
+                    return False
+                self._client_max_seq[client_id] = frame_seq
+                if len(self._client_max_seq) > 64:
+                    oldest = next(iter(self._client_max_seq))
+                    if oldest != client_id:
+                        self._client_max_seq.pop(oldest, None)
+            else:
+                if self._max_client_seq is not None and frame_seq < self._max_client_seq:
+                    return False
+                self._max_client_seq = frame_seq
         return True
+
+    def _is_foreign_ref_locked(self, client_id: str | None) -> bool:
+        return (
+            self.mode in ("browser", "usb")
+            and self.ref_encoded is not None
+            and client_id is not None
+            and self.ref_owner != client_id
+        )
 
     def _reset_decision_confirm_locked(self) -> None:
         self._confirmed_sig = None
@@ -246,7 +287,46 @@ class StationState:
         include_now: bool = True,
         reference_captured: bool = False,
         stale_request: bool = False,
+        client_id: str | None = None,
+        force_no_ref: bool = False,
     ) -> dict:
+        foreign_ref = self._is_foreign_ref_locked(client_id)
+        hide_ref = bool(foreign_ref or force_no_ref)
+        if force_no_ref:
+            status = "no_reference"
+            message = (
+                "Bu oturum için referans alınmadı. Önceki oturumun referansı otomatik kullanılmaz; "
+                "doğru dizilişi kurup 'Referans Al' düğmesine basın."
+            )
+            now_img = encode_jpeg_data_url(self.now_grid) if include_now else None
+            decision = None
+        elif foreign_ref:
+            if self.status in ("no_markers", "moving", "stale_frame", "no_reference"):
+                status = self.status
+                message = self.message
+                now_img = encode_jpeg_data_url(self.now_grid) if include_now else None
+            elif self.mode == "browser":
+                status = "camera_idle"
+                message = "Tarayıcı kamerası kapalı. Başlatmak için düğmeye basın."
+                now_img = None
+            elif self._usb_running:
+                status = "no_reference"
+                message = (
+                    "Bu oturum için referans alınmadı. Önceki oturumun referansı otomatik kullanılmaz; "
+                    "'Referans Al' düğmesine basın."
+                )
+                now_img = None
+            else:
+                status = "camera_idle"
+                message = "Kart USB kamerası kapalı. Başlatmak için düğmeye basın."
+                now_img = None
+            decision = None
+        else:
+            status = self.status
+            message = self.message
+            now_img = encode_jpeg_data_url(self.now_grid) if include_now else None
+            decision = self.last_decision
+
         return {
             "engine_name": self.engine.name,
             "backend": self.backend,
@@ -256,31 +336,36 @@ class StationState:
             "scenarios": [
                 {"id": sid, "label": SCENARIO_LABELS[sid]} for sid in SCENARIOS
             ],
-            "status": self.status,
-            "message": self.message,
-            "has_reference": self.ref_encoded is not None,
+            "status": status,
+            "message": message,
+            "has_reference": False if hide_ref else (self.ref_encoded is not None),
+            "foreign_reference": bool(foreign_ref),
             "reference_captured": bool(reference_captured),
-            "ref_seq": self.ref_seq,
-            "ref_token": self.ref_token,
+            "ref_seq": 0 if hide_ref else self.ref_seq,
+            "ref_token": None if hide_ref else self.ref_token,
             "mode_gen": self._mode_gen,
             "stale_request": bool(stale_request),
-            "ref_source": self.ref_source,
-            "ref_captured_at": self.ref_captured_at,
+            "ref_source": None if hide_ref else self.ref_source,
+            "ref_captured_at": None if hide_ref else self.ref_captured_at,
             "custom_edits": self.custom_edits,
-            "decision": self.last_decision,
+            "decision": decision,
             "metrics": dict(self.metrics),
             "usb_active": self._usb_running,
             "usb_device": self._usb_device,
             "usb_error": self._usb_error,
             "pdf_available": PDF_PATH.is_file(),
-            "ref_image": encode_jpeg_data_url(self.ref_grid) if include_ref else None,
-            "now_image": encode_jpeg_data_url(self.now_grid) if include_now else None,
+            "ref_image": (
+                None if hide_ref else (encode_jpeg_data_url(self.ref_grid) if include_ref else None)
+            ),
+            "now_image": now_img,
         }
 
-    def get_state(self) -> dict:
+    def get_state(self, client_id: str | None = None) -> dict:
         with self.lock:
             self._expire_stale_live_decision_locked()
-            return self._snapshot_locked(include_ref=True, include_now=True)
+            return self._snapshot_locked(
+                include_ref=True, include_now=True, client_id=client_id
+            )
 
     def _collect_donors_locked(self, ref_grid: np.ndarray, ref_code) -> None:
         if self._donor_empty is None:
@@ -479,11 +564,11 @@ class StationState:
                 return self.ref_grid[py0:py1, px0:px1].copy()
         return self._pick_different_part_locked(target_idx)
 
-    def set_mode(self, new_mode: str) -> dict:
+    def set_mode(self, new_mode: str, client_id: str | None = None) -> dict:
         if new_mode not in MODES:
             raise ValueError("Geçersiz mod. demo, browser veya usb seçin.")
         if new_mode != "usb":
-            self.stop_usb()
+            self.stop_usb(client_id=client_id)
 
         if new_mode == "demo":
             return self.load_demo_scenario(self.scenario)
@@ -498,6 +583,9 @@ class StationState:
             self.ref_source = None
             self.ref_captured_at = None
             self.ref_token = None
+            self.ref_owner = None
+            self._active_client_id = client_id
+            self._last_frame_client_id = None
             self.custom_edits = 0
             idle_msg = (
                 "Tarayıcı kamerası kapalı. Başlatmak için düğmeye basın."
@@ -512,9 +600,9 @@ class StationState:
                 "fps": None,
                 "motion_score": None,
             }
-            return self._snapshot_locked()
+            return self._snapshot_locked(client_id=client_id)
 
-    def capture_reference(self) -> dict:
+    def capture_reference(self, client_id: str | None = None) -> dict:
         with self.lock:
             if self.mode != "demo":
                 stale_frame = (
@@ -544,7 +632,8 @@ class StationState:
             }
             self.ref_source = source_labels.get(self.mode, self.mode)
             self.ref_captured_at = time.time()
-            self._record_ref_locked(None)
+            self._active_client_id = client_id
+            self._record_ref_locked(None, ref_owner=client_id)
             self._reset_decision_confirm_locked()
             self.metrics["infer_ms"] = infer_ms
             if self.mode == "demo":
@@ -560,15 +649,26 @@ class StationState:
                     "Referans kaydedildi. Yeni kararlı kare bekleniyor.",
                 )
             return self._snapshot_locked(
-                include_ref=True, include_now=True, reference_captured=True
+                include_ref=True, include_now=True, reference_captured=True, client_id=client_id
             )
 
-    def stop_browser(self) -> dict:
+    def stop_browser(self, client_id: str | None = None) -> dict:
         with self.lock:
             if self.mode == "browser":
+                if client_id is not None:
+                    self._client_max_seq.pop(client_id, None)
+                if (
+                    client_id is not None
+                    and self._last_frame_client_id is not None
+                    and client_id != self._last_frame_client_id
+                ):
+                    return self._snapshot_locked(
+                        include_ref=False, include_now=False, client_id=client_id
+                    )
                 self._bump_mode_gen_locked()
                 self._reset_motion_locked()
                 self.now_grid = None
+                self._last_frame_client_id = None
                 self._clear_decision_locked(
                     "camera_idle",
                     "Tarayıcı kamerası durduruldu. Başlatmak için düğmeye basın.",
@@ -580,9 +680,11 @@ class StationState:
                     "fps": None,
                     "motion_score": None,
                 }
-            return self._snapshot_locked(include_ref=False, include_now=False)
+            return self._snapshot_locked(
+                include_ref=False, include_now=False, client_id=client_id
+            )
 
-    def clear_reference(self) -> dict:
+    def clear_reference(self, client_id: str | None = None) -> dict:
         with self.lock:
             self._bump_mode_gen_locked()
             self.ref_grid = None
@@ -590,12 +692,15 @@ class StationState:
             self.ref_source = None
             self.ref_captured_at = None
             self.ref_token = None
+            self.ref_owner = None
             self._reset_decision_confirm_locked()
             self._clear_decision_locked(
                 "no_reference" if self.now_grid is not None else "camera_idle",
                 "Referans temizlendi. Yeni kontrol için 'Referans Al' düğmesine basın.",
             )
-            return self._snapshot_locked(include_ref=True, include_now=False)
+            return self._snapshot_locked(
+                include_ref=True, include_now=False, client_id=client_id
+            )
 
     def process_camera_frame(
         self,
@@ -604,18 +709,25 @@ class StationState:
         ref_token: str | None = None,
         mode_gen: int | None = None,
         frame_seq: int | None = None,
+        client_id: str | None = None,
     ) -> dict:
         t_start = time.perf_counter()
         with self.lock:
-            if not self._accept_client_seq_locked(mode_gen, frame_seq):
+            if not self._accept_client_seq_locked(mode_gen, frame_seq, client_id=client_id):
                 return self._snapshot_locked(
                     include_ref=False,
                     include_now=False,
                     reference_captured=False,
                     stale_request=True,
+                    client_id=client_id,
                 )
-            if capture_ref and ref_token and ref_token in self._consumed_ref_tokens:
+            if capture_ref and ref_token and f"{client_id or ''}:{ref_token}" in self._consumed_ref_tokens:
                 capture_ref = False
+            if client_id is not None and self._last_frame_client_id != client_id:
+                self._reset_motion_locked()
+                self._last_frame_client_id = client_id
+                if self.ref_owner is None or self.ref_owner == client_id:
+                    self._active_client_id = client_id
             now_ts = time.monotonic()
             prev_ts = self.last_frame_ts
             fps = self._update_fps_locked(now_ts)
@@ -639,7 +751,9 @@ class StationState:
                     "fps": fps,
                     "motion_score": None,
                 }
-                return self._snapshot_locked(include_ref=False, include_now=False)
+                return self._snapshot_locked(
+                    include_ref=False, include_now=False, client_id=client_id
+                )
 
             align_ms = round((time.perf_counter() - t_start) * 1000.0, 2)
             gray = cv2.cvtColor(
@@ -690,7 +804,10 @@ class StationState:
                     "motion_score": motion_score,
                 }
                 return self._snapshot_locked(
-                    include_ref=False, include_now=True, reference_captured=False
+                    include_ref=False,
+                    include_now=True,
+                    reference_captured=False,
+                    client_id=client_id,
                 )
 
             self.stable_frames += 1
@@ -713,7 +830,10 @@ class StationState:
                     "motion_score": motion_score,
                 }
                 return self._snapshot_locked(
-                    include_ref=False, include_now=True, reference_captured=False
+                    include_ref=False,
+                    include_now=True,
+                    reference_captured=False,
+                    client_id=client_id,
                 )
 
             if capture_ref:
@@ -745,7 +865,8 @@ class StationState:
                     else f"Kart USB kamerası ({self._usb_device})"
                 )
                 self.ref_captured_at = time.time()
-                self._record_ref_locked(ref_token)
+                self._active_client_id = client_id
+                self._record_ref_locked(ref_token, ref_owner=client_id)
                 self._reset_decision_confirm_locked()
                 self._clear_decision_locked(
                     "reference_saved",
@@ -760,7 +881,7 @@ class StationState:
                     "motion_score": motion_score,
                 }
                 return self._snapshot_locked(
-                    include_ref=True, include_now=True, reference_captured=True
+                    include_ref=True, include_now=True, reference_captured=True, client_id=client_id
                 )
 
             if self.ref_encoded is None:
@@ -777,7 +898,23 @@ class StationState:
                     "fps": fps,
                     "motion_score": motion_score,
                 }
-                return self._snapshot_locked(include_ref=False, include_now=True)
+                return self._snapshot_locked(include_ref=False, include_now=True, client_id=client_id)
+
+            if self._is_foreign_ref_locked(client_id):
+                total_ms = round((time.perf_counter() - t_start) * 1000.0, 2)
+                self.metrics = {
+                    "infer_ms": None,
+                    "align_ms": align_ms,
+                    "total_ms": total_ms,
+                    "fps": fps,
+                    "motion_score": motion_score,
+                }
+                return self._snapshot_locked(
+                    include_ref=False,
+                    include_now=True,
+                    client_id=client_id,
+                    force_no_ref=True,
+                )
 
             t_inf = time.perf_counter()
             now_encoded = self.engine.encode(aligned)
@@ -807,7 +944,9 @@ class StationState:
                     if decision["ok"]
                     else f"{len(decision['actions'])} düzeltme adımı bulundu."
                 )
-                return self._snapshot_locked(include_ref=False, include_now=True)
+                return self._snapshot_locked(
+                    include_ref=False, include_now=True, client_id=client_id
+                )
 
             if sig == self._candidate_sig:
                 self._candidate_streak += 1
@@ -825,7 +964,9 @@ class StationState:
                     if decision["ok"]
                     else f"{len(decision['actions'])} düzeltme adımı bulundu."
                 )
-                return self._snapshot_locked(include_ref=False, include_now=True)
+                return self._snapshot_locked(
+                    include_ref=False, include_now=True, client_id=client_id
+                )
 
             had_decision = self.last_decision is not None
             self._confirmed_sig = None
@@ -839,10 +980,14 @@ class StationState:
                     "stabilizing",
                     "Yeni kararlı kare doğrulanıyor...",
                 )
-            return self._snapshot_locked(include_ref=False, include_now=True)
+            return self._snapshot_locked(
+                include_ref=False, include_now=True, client_id=client_id
+            )
 
-    def start_usb(self, device: int | None = None) -> dict:
-        self.stop_usb()
+    def start_usb(
+        self, device: int | None = None, client_id: str | None = None
+    ) -> dict:
+        self.stop_usb(client_id=client_id)
         dev = self._usb_device if device is None else int(device)
         if dev < 0 or dev > 16:
             raise ValueError("Kamera aygıt numarası 0–16 arasında olmalı.")
@@ -882,8 +1027,11 @@ class StationState:
                 self.ref_source = None
                 self.ref_captured_at = None
                 self.ref_token = None
+                self.ref_owner = None
                 self.custom_edits = 0
             self.mode = "usb"
+            self._active_client_id = client_id
+            self._last_frame_client_id = None
             self._bump_mode_gen_locked()
             self._reset_motion_locked()
             self.now_grid = None
@@ -891,7 +1039,7 @@ class StationState:
                 "no_markers",
                 f"Kart USB kamerası (aygıt {dev}) başlatıldı. Altlık bekleniyor.",
             )
-            return self._snapshot_locked(include_ref=True, include_now=False)
+            return self._snapshot_locked(include_ref=True, include_now=False, client_id=client_id)
 
     def _usb_capture_loop(self) -> None:
         while not self._usb_stop_event.is_set():
@@ -917,7 +1065,7 @@ class StationState:
                     self._usb_error = "USB kameradan kare okunamadı."
                 time.sleep(0.05)
 
-    def stop_usb(self) -> dict:
+    def stop_usb(self, client_id: str | None = None) -> dict:
         self._usb_stop_event.set()
         thread = self._usb_thread
         if thread is not None and thread.is_alive():
@@ -955,7 +1103,7 @@ class StationState:
                     "fps": None,
                     "motion_score": None,
                 }
-            return self._snapshot_locked(include_ref=False, include_now=False)
+            return self._snapshot_locked(include_ref=False, include_now=False, client_id=client_id)
 
     def step_usb(
         self,
@@ -963,15 +1111,17 @@ class StationState:
         ref_token: str | None = None,
         mode_gen: int | None = None,
         frame_seq: int | None = None,
+        client_id: str | None = None,
     ) -> dict:
         now_ts = time.monotonic()
         with self.lock:
-            if not self._accept_client_seq_locked(mode_gen, frame_seq):
+            if not self._accept_client_seq_locked(mode_gen, frame_seq, client_id=client_id):
                 return self._snapshot_locked(
                     include_ref=False,
                     include_now=False,
                     reference_captured=False,
                     stale_request=True,
+                    client_id=client_id,
                 )
         with self._usb_lock:
             if not self._usb_running:
@@ -1019,12 +1169,14 @@ class StationState:
                     f"{reason} Önceki karar temizlendi.",
                 )
                 self.metrics["infer_ms"] = None
-                return self._snapshot_locked(include_ref=False, include_now=False)
+                return self._snapshot_locked(
+                    include_ref=False, include_now=False, client_id=client_id
+                )
 
         if frame is None:
             with self.lock:
                 self._expire_stale_live_decision_locked(now_ts)
-                return self._snapshot_locked(include_ref=False, include_now=False)
+                return self._snapshot_locked(include_ref=False, include_now=False, client_id=client_id)
 
         return self.process_camera_frame(
             frame,
@@ -1032,6 +1184,7 @@ class StationState:
             ref_token=ref_token,
             mode_gen=mode_gen,
             frame_seq=frame_seq,
+            client_id=client_id,
         )
 
     def shutdown(self) -> None:
@@ -1160,7 +1313,9 @@ class YerliYerindeHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/state":
-            self._send_json(self.server.state.get_state())
+            q = parse_qs(parsed.query)
+            client_id = _clean_client_id(q.get("client_id", [None])[0])
+            self._send_json(self.server.state.get_state(client_id=client_id))
             return
 
         self._send_json({"error": "Bilinmeyen adres."}, status=HTTPStatus.NOT_FOUND)
@@ -1246,13 +1401,17 @@ class YerliYerindeHandler(BaseHTTPRequestHandler):
         ref_token = str(raw_token)[:64] if raw_token else None
         raw_mode_gen = query.get("mode_gen", [None])[0]
         raw_frame_seq = query.get("frame_seq", [None])[0]
+        query_client_id = _clean_client_id(query.get("client_id", [None])[0])
 
         try:
             mode_gen = int(raw_mode_gen) if raw_mode_gen is not None else None
             frame_seq = int(raw_frame_seq) if raw_frame_seq is not None else None
             if path == "/api/mode":
                 body = self._read_json()
-                self._send_json(self.server.state.set_mode(str(body.get("mode", ""))))
+                cid = _clean_client_id(body.get("client_id")) or query_client_id
+                self._send_json(
+                    self.server.state.set_mode(str(body.get("mode", "")), client_id=cid)
+                )
                 return
 
             if path == "/api/demo/scenario":
@@ -1274,11 +1433,15 @@ class YerliYerindeHandler(BaseHTTPRequestHandler):
                 return
 
             if path == "/api/reference/capture":
-                self._send_json(self.server.state.capture_reference())
+                body = self._read_json()
+                cid = _clean_client_id(body.get("client_id")) or query_client_id
+                self._send_json(self.server.state.capture_reference(client_id=cid))
                 return
 
             if path == "/api/reference/clear":
-                self._send_json(self.server.state.clear_reference())
+                body = self._read_json()
+                cid = _clean_client_id(body.get("client_id")) or query_client_id
+                self._send_json(self.server.state.clear_reference(client_id=cid))
                 return
 
             if path == "/api/frame":
@@ -1291,22 +1454,28 @@ class YerliYerindeHandler(BaseHTTPRequestHandler):
                         ref_token=ref_token,
                         mode_gen=mode_gen,
                         frame_seq=frame_seq,
+                        client_id=query_client_id,
                     )
                 )
                 return
 
             if path == "/api/browser/stop":
-                self._send_json(self.server.state.stop_browser())
+                body = self._read_json()
+                cid = _clean_client_id(body.get("client_id")) or query_client_id
+                self._send_json(self.server.state.stop_browser(client_id=cid))
                 return
 
             if path == "/api/usb/start":
                 body = self._read_json()
                 device = body.get("device")
-                self._send_json(self.server.state.start_usb(device=device))
+                cid = _clean_client_id(body.get("client_id")) or query_client_id
+                self._send_json(self.server.state.start_usb(device=device, client_id=cid))
                 return
 
             if path == "/api/usb/stop":
-                self._send_json(self.server.state.stop_usb())
+                body = self._read_json()
+                cid = _clean_client_id(body.get("client_id")) or query_client_id
+                self._send_json(self.server.state.stop_usb(client_id=cid))
                 return
 
             if path == "/api/usb/step":
@@ -1316,6 +1485,7 @@ class YerliYerindeHandler(BaseHTTPRequestHandler):
                         ref_token=ref_token,
                         mode_gen=mode_gen,
                         frame_seq=frame_seq,
+                        client_id=query_client_id,
                     )
                 )
                 return

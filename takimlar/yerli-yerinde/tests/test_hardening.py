@@ -680,6 +680,131 @@ class AppSecurityChecks(unittest.TestCase):
             yerli_yerinde_app.align = orig_align
             self._req("/api/mode", "POST", {"mode": "demo"})
 
+    def test_tab_session_reference_isolation_and_multitab_guards(self):
+        """Per-tab client_id prevents accidental stale-reference reuse (UI session hygiene, not access control)."""
+        ref_ok, miss_now = demo("missing")
+        blank = np.full((240, 320, 3), 240, dtype=np.uint8)
+        st = self.server.state
+        orig_align = yerli_yerinde_app.align
+        try:
+            code, m1 = self._req("/api/mode", "POST", {"mode": "browser", "client_id": "tab1"})
+            self.assertEqual(code, 200)
+            gen1 = m1["mode_gen"]
+            yerli_yerinde_app.align = lambda _f: ref_ok.copy()
+
+            f1 = st.process_camera_frame(blank, capture_ref=False, mode_gen=gen1, frame_seq=1, client_id="tab1")
+            self.assertEqual(f1["status"], "no_reference")
+            self.assertIsNone(f1["decision"])
+
+            f2 = st.process_camera_frame(blank, capture_ref=True, ref_token="b-1", mode_gen=gen1, frame_seq=2, client_id="tab1")
+            self.assertTrue(f2["reference_captured"])
+            self.assertTrue(f2["has_reference"])
+            seq1 = f2["ref_seq"]
+
+            st.process_camera_frame(blank, capture_ref=False, mode_gen=gen1, frame_seq=3, client_id="tab1")
+            f4 = st.process_camera_frame(blank, capture_ref=False, mode_gen=gen1, frame_seq=4, client_id="tab1")
+            self.assertTrue(f4["decision"]["ok"])
+
+            # Same tab marker loss & >2s stall preserve reference and recover with 0 false OK
+            def _no_marker(_f):
+                raise ValueError("Dört köşe işaretini görünür tutun (0/4).")
+            yerli_yerinde_app.align = _no_marker
+            fm = st.process_camera_frame(blank, capture_ref=False, mode_gen=gen1, frame_seq=5, client_id="tab1")
+            self.assertEqual(fm["status"], "no_markers")
+            self.assertTrue(fm["has_reference"])
+            self.assertIsNone(fm["decision"])
+
+            yerli_yerinde_app.align = lambda _f: ref_ok.copy()
+            for k in (6, 7, 8):
+                frec = st.process_camera_frame(blank, capture_ref=False, mode_gen=gen1, frame_seq=k, client_id="tab1")
+            self.assertTrue(frec["decision"]["ok"])
+            self.assertEqual(frec["ref_seq"], seq1)
+
+            with st.lock:
+                st.decision_ts -= 2.5
+                st.last_frame_ts -= 2.5
+            _, s_exp = self._req("/api/state?client_id=tab1", "GET")
+            self.assertEqual(s_exp["status"], "stale_frame")
+            self.assertTrue(s_exp["has_reference"])
+            self.assertIsNone(s_exp["decision"])
+
+            yerli_yerinde_app.align = lambda _f: miss_now.copy()
+            for k in (9, 10, 11, 12):
+                fx = st.process_camera_frame(blank, capture_ref=False, mode_gen=gen1, frame_seq=k, client_id="tab1")
+                if fx["decision"] is not None:
+                    self.assertFalse(fx["decision"]["ok"])
+            self.assertFalse(fx["decision"]["ok"])
+
+            # New Tab 2 after abrupt close (Tab 1 had frame_seq=12, no /api/browser/stop)
+            _, s_t2 = self._req("/api/state?client_id=tab2", "GET")
+            self.assertFalse(s_t2["has_reference"])
+            self.assertTrue(s_t2["foreign_reference"])
+            self.assertIsNone(s_t2["decision"])
+
+            yerli_yerinde_app.align = lambda _f: ref_ok.copy()
+            t2_f1 = st.process_camera_frame(blank, capture_ref=False, mode_gen=gen1, frame_seq=1, client_id="tab2")
+            self.assertFalse(t2_f1["stale_request"])
+            self.assertEqual(t2_f1["status"], "no_reference")
+            self.assertIsNone(t2_f1["decision"])
+            self.assertTrue(t2_f1["foreign_reference"])
+
+            # Late beforeunload /api/browser/stop from Tab 1 does not disrupt Tab 2
+            _, late_stop = self._req("/api/browser/stop", "POST", {"client_id": "tab1"})
+            self.assertEqual(late_stop["mode_gen"], gen1)
+
+            # Tab 2 captures its own ref reusing short ref_token "b-1" (per-client scoped)
+            t2_f2 = st.process_camera_frame(blank, capture_ref=True, ref_token="b-1", mode_gen=gen1, frame_seq=2, client_id="tab2")
+            self.assertTrue(t2_f2["reference_captured"])
+            self.assertGreater(t2_f2["ref_seq"], seq1)
+
+            # Tab 1 next frame loses ref ownership safely
+            t1_after = st.process_camera_frame(blank, capture_ref=False, mode_gen=gen1, frame_seq=20, client_id="tab1")
+            self.assertFalse(t1_after["has_reference"])
+            self.assertTrue(t1_after["foreign_reference"])
+            self.assertIsNone(t1_after["decision"])
+
+            # Tab 2 resumes and stops cleanly -> Tab 3 sees no_reference
+            st.process_camera_frame(blank, capture_ref=False, mode_gen=gen1, frame_seq=3, client_id="tab2")
+            _, t2_stop = self._req("/api/browser/stop", "POST", {"client_id": "tab2"})
+            gen2 = t2_stop["mode_gen"]
+            self.assertGreater(gen2, gen1)
+            t3_f1 = st.process_camera_frame(blank, capture_ref=False, mode_gen=gen2, frame_seq=1, client_id="tab3")
+            self.assertEqual(t3_f1["status"], "no_reference")
+            self.assertIsNone(t3_f1["decision"])
+
+            # USB mode: Tab A captures ref, Tab B does not inherit it
+            _, mu = self._req("/api/mode", "POST", {"mode": "usb", "client_id": "usbA"})
+            gen_u = mu["mode_gen"]
+            with st._usb_lock:
+                st._usb_running = True
+                st._usb_error = None
+                st._usb_latest_frame = blank.copy()
+                st._usb_last_ok_ts = yerli_yerinde_app.time.monotonic()
+                st._usb_frame_seq = 1
+                st._usb_consumed_seq = 0
+                st._usb_identical_count = 0
+            st.step_usb(capture_ref=False, mode_gen=gen_u, frame_seq=1, client_id="usbA")
+            with st._usb_lock:
+                st._usb_frame_seq += 1
+                st._usb_last_ok_ts = yerli_yerinde_app.time.monotonic()
+            ucap = st.step_usb(capture_ref=True, ref_token="u-1", mode_gen=gen_u, frame_seq=2, client_id="usbA")
+            self.assertTrue(ucap["reference_captured"])
+            _, su_b = self._req("/api/state?client_id=usbB", "GET")
+            self.assertFalse(su_b["has_reference"])
+            self.assertTrue(su_b["foreign_reference"])
+            self.assertIsNone(su_b["decision"])
+            with st._usb_lock:
+                st._usb_frame_seq += 1
+                st._usb_last_ok_ts = yerli_yerinde_app.time.monotonic()
+            ub_step = st.step_usb(capture_ref=False, mode_gen=gen_u, frame_seq=1, client_id="usbB")
+            self.assertEqual(ub_step["status"], "no_reference")
+            self.assertIsNone(ub_step["decision"])
+            with st._usb_lock:
+                st._usb_running = False
+        finally:
+            yerli_yerinde_app.align = orig_align
+            self._req("/api/mode", "POST", {"mode": "demo"})
+
 
 class BenchSplitChecks(unittest.TestCase):
     def test_final_split_works_and_disjoint(self):

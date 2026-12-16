@@ -144,6 +144,11 @@
     usbPendingRefStartedAt: 0,
     confirmedRefSeq: 0,
     refUncertain: false,
+    clientId: (
+      typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+        ? `c-${crypto.randomUUID().replace(/-/g, "").slice(0, 16)}`
+        : `c-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
+    ),
     serverModeGen: 0,
     liveFrameSeq: 0,
     refTokenSeq: 0,
@@ -174,7 +179,7 @@
 
   function nextRefToken(prefix) {
     app.refTokenSeq += 1;
-    return `${prefix}-${app.refTokenSeq}`;
+    return `${prefix}-${app.clientId}-${app.refTokenSeq}`;
   }
 
   function cancelPendingRef(reason = null, { mode = null, showWarn = true } = {}) {
@@ -405,7 +410,11 @@
     if (typeof next.mode_gen === "number") {
       app.serverModeGen = next.mode_gen;
     }
-    if (syncConfirmedRef || next.mode === "demo") {
+    if (next.foreign_reference) {
+      app.confirmedRefSeq = 0;
+      app.refUncertain = false;
+      app.lastRefImage = null;
+    } else if (syncConfirmedRef || next.mode === "demo") {
       app.confirmedRefSeq = next.has_reference ? (next.ref_seq || 0) : 0;
       app.refUncertain = false;
     } else if (!next.has_reference) {
@@ -1037,7 +1046,7 @@
     try {
       const data = await apiJson("/api/mode", {
         method: "POST",
-        body: JSON.stringify({ mode }),
+        body: JSON.stringify({ mode, client_id: app.clientId }),
       });
       mergeState(data, { syncConfirmedRef: true });
     } catch (err) {
@@ -1088,7 +1097,10 @@
       return;
     }
     try {
-      const data = await apiJson("/api/reference/capture", { method: "POST", body: "{}" });
+      const data = await apiJson("/api/reference/capture", {
+        method: "POST",
+        body: JSON.stringify({ client_id: app.clientId }),
+      });
       mergeState(data, { syncConfirmedRef: true });
       showToast("Referans kaydedildi.");
     } catch (err) {
@@ -1101,7 +1113,10 @@
     invalidateBrowserRequests();
     invalidateUsbRequests();
     try {
-      const data = await apiJson("/api/reference/clear", { method: "POST", body: "{}" });
+      const data = await apiJson("/api/reference/clear", {
+        method: "POST",
+        body: JSON.stringify({ client_id: app.clientId }),
+      });
       mergeState(data, { syncConfirmedRef: true });
       showToast("Referans temizlendi.");
     } catch (err) {
@@ -1204,7 +1219,11 @@
         reason || "Tarayıcı kamerası durduruldu. Başlatmak için düğmeye basın."
       );
       if (notifyServer) {
-        apiJson("/api/browser/stop", { method: "POST", body: "{}" }, 3000)
+        apiJson(
+          "/api/browser/stop",
+          { method: "POST", body: JSON.stringify({ client_id: app.clientId }) },
+          3000
+        )
           .then((data) => {
             if (!app.browserRunning && app.state && app.state.mode === "browser") {
               mergeState(reason ? { ...data, message: reason } : data, { syncConfirmedRef: true });
@@ -1300,6 +1319,7 @@
       const params = new URLSearchParams({
         mode_gen: String(app.serverModeGen),
         frame_seq: String(frameSeq),
+        client_id: app.clientId,
       });
       if (wantRef) {
         params.set("capture_ref", "1");
@@ -1371,7 +1391,7 @@
     try {
       const data = await apiJson("/api/usb/start", {
         method: "POST",
-        body: JSON.stringify({ device }),
+        body: JSON.stringify({ device, client_id: app.clientId }),
       });
       app.liveLastFreshAt = Date.now();
       startStallWatchdog();
@@ -1389,7 +1409,11 @@
       "Kart USB kamerası durduruldu. Başlatmak için düğmeye basın."
     );
     try {
-      const data = await apiJson("/api/usb/stop", { method: "POST", body: "{}" }, 4000);
+      const data = await apiJson(
+        "/api/usb/stop",
+        { method: "POST", body: JSON.stringify({ client_id: app.clientId }) },
+        4000
+      );
       mergeState(data, { syncConfirmedRef: true });
     } catch (err) {
       showToast(err.message);
@@ -1429,6 +1453,7 @@
       const params = new URLSearchParams({
         mode_gen: String(app.serverModeGen),
         frame_seq: String(frameSeq),
+        client_id: app.clientId,
       });
       if (wantRef) {
         params.set("capture_ref", "1");
@@ -1540,7 +1565,10 @@
 
   window.addEventListener("beforeunload", () => {
     if (app.browserRunning && navigator.sendBeacon) {
-      navigator.sendBeacon("/api/browser/stop", "{}");
+      navigator.sendBeacon(
+        "/api/browser/stop",
+        JSON.stringify({ client_id: app.clientId })
+      );
     }
     stopBrowserCamera({ notifyServer: false });
     stopUsbPolling();
@@ -1548,7 +1576,10 @@
 
   async function init() {
     try {
-      const data = await apiJson("/api/state", { method: "GET", headers: {} });
+      const data = await apiJson(
+        `/api/state?client_id=${encodeURIComponent(app.clientId)}`,
+        { method: "GET", headers: {} }
+      );
       mergeState(data, { syncConfirmedRef: true });
       if (data.usb_active) {
         scheduleUsbStep(150);
