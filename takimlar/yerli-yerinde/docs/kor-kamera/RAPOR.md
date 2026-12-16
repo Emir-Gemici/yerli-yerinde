@@ -10,7 +10,7 @@ Deney planı, tohumlar (`20260719` ve `20260799`) ve betik özeti çalıştırma
 - Sekiz özgün prosedürel atölye nesnesi (`kablo_bagi`, `conta`, `klips`, `plaket`, `pim`, `konnektor`, `sigorta`, `klemens`) üretildi.
 - Nesneler gerçek `docs/altlik.pdf` altlığının `1188×840` (`4 px/mm`) rasterı ([altlik_a4_1188x840.png](altlik_a4_1188x840.png)) üzerine yönlü gölge, 3B perspektif, bağımsız ışık, küçük kayma ve dönüş, optik bulanıklık, sensör gürültüsü ve JPEG zinciriyle işlendi.
 - Ana sette `120` çift `1280×720` (720p) ve `120` çift `1920×1080` (1080p) çözünürlüktedir.
-- Her iki motor birebir aynı 480 JPEG karesini işledi (`dataset_jpeg` SHA256: `bb6cb3533b745fa4d5d9ee9cb65ae127f583874ade8d35ad28194610c794f8e1`).
+- Her iki motor birebir aynı 480 JPEG karesini işledi (`dataset_jpeg` SHA256 özeti `bb6cb3533b745fa4d5d9ee9cb65ae127f583874ade8d35ad28194610c794f8e1`).
 
 ## 2. Ana Sonuçlar ve Paydalar
 
@@ -44,23 +44,29 @@ Ham kayıtlar [cpu_raw.json](cpu_raw.json), [tidl_raw.json](tidl_raw.json) ve [o
 
 Toplam `266` tekil öneri üretildi. Bunların `88` tanesi takas, `5` tanesi taşıma, `60` tanesi eksik ekleme, `49` tanesi fazla çıkarma ve **`64` tanesi operatöre karşılaştırma (`referansla karşılaştırın`)** önerisidir. Simülasyonda yanlış parça için verilen bu `64` karşılaştırma uyarısı, operatörün ilgili gözü düzeltmesini sağladığı için geçerli düzeltme sayılmıştır.
 
-İki çiftin tam çözülememe nedeni birbirinden farklıdır:
+İki çiftin tam çözülememe nedeni birbirinden farklıdır.
 
-- **`k188_uclu_degisim` (kısmi öneri):** Üçlü döngüdeki `C3` gözü `0,20` eşiğinin altında kaldı (`2879/2880`). Bu nedenle yalnızca bir takas (`A1 ile A3`) önerildi. Tekil yanlış öneri `0` olsa da plan eksik kaldığı için kit tam çözülmedi.
-- **`k236_karisik` (yanlış tekil öneri):** On iki gözün sınıfı tamamen doğru bulundu (`truth == pred`). Buna karşın `A3` parçasının `A2` gözüne taşınması önerildi (`1` tekil yanlış öneri) ve `C3` için karşılaştırma istendi.
+- **`k188_uclu_degisim` (kısmi öneri)** · Üçlü döngüdeki `C3` gözü `0,20` eşiğinin altında kaldı (`2879/2880`). Bu nedenle yalnızca bir takas (`A1 ile A3`) önerildi. Tekil yanlış öneri `0` olsa da plan eksik kaldığı için kit tam çözülmedi.
+- **`k236_karisik` (yanlış tekil öneri)** · On iki gözün sınıfı tamamen doğru bulundu (`truth == pred`). Buna karşın `A3` parçasının `A2` gözüne taşınması önerildi (`1` tekil yanlış öneri) ve `C3` için karşılaştırma istendi.
 
 ## 4. Olumsuz Kontroller ve CPU–TIDL Eşitliği
 
 Ana `240` paydasından ayrı tutulan `24` olumsuz kontrol karesinin tamamı (`24/24`) `core.align()` tarafından reddedildi.
 
-- `gizli_kose` (kapalı köşe işareti): `6 / 6`
-- `sinir_tasma` (göz çerçevesi kapalı): `6 / 6`
-- `uzak_kucuk` (altlık alanı `< 60.000 px²`): `6 / 6`
-- `karanlik` (yetersiz ışık): `6 / 6`
+- `gizli_kose` (kapalı köşe işareti) · `6 / 6`
+- `sinir_tasma` (göz çerçevesi kapalı) · `6 / 6`
+- `uzak_kucuk` (altlık alanı `< 60.000 px²`) · `6 / 6`
+- `karanlik` (yetersiz ışık) · `6 / 6`
 
 OpenCV CPU ile TI SDK 11.0 INT16 host emülasyonu arasında ortak `240` çift ve `2880` gözde **`0 / 2880` göz farkı**, **`0 / 240` çift farkı** ve **`0 / 240` eylem farkı** ölçüldü. En büyük mutlak kosinüs mesafe farkı `0,00073`, ortalama fark `0,000036` oldu.
 
-## 5. Tekrarlama Komutları
+## 5. Farklı Ortam Kontrolü
+
+Referans kayıt [cpu_raw.json](cpu_raw.json) Linux x86_64 ortamında (Python `3.10.12`, OpenCV `4.10.0`, NumPy `1.26.4`) üretilmiştir. Aynı betik bağımsız olarak Windows AMD64 ortamında (Python `3.13.7`, OpenCV `5.0.0`, NumPy `2.5.1`) yeniden çalıştırıldığında iki ortam arasında **`0 / 2880` göz farkı**, **`0 / 240` çift farkı**, **`0 / 240` eylem farkı** ve **`24 / 24` olumsuz kontrol reddi** eşitliği korundu.
+
+Buna karşılık OpenCV `4.10.0` ile `5.0.0` JPEG ve perspektif işleme derlemeleri arasındaki küçük sayısal ayrım nedeniyle en büyük mutlak kosinüs mesafe farkı `0,00933`, ortalama fark `0,00041` oldu ve `dataset_jpeg` SHA256 özeti farklı çıktı (`8e421c505c3f17ba0c0962d0dc5c24a7f2592ebfb5e98cc23c9908f537e856b4`). Bayt düzeyinde birebir aynı JPEG girdileriyle karşılaştırma yapmak için CPU ve TIDL geçişleri aynı ortamda çalıştırılmalıdır.
+
+## 6. Tekrarlama Komutları
 
 Aşağıdaki komutları `takimlar/yerli-yerinde` klasöründen çalıştırabilirsiniz. TIDL geçişi için TI SDK 11.0 `TIDLExecutionProvider` ortamı gerekir.
 
@@ -71,6 +77,6 @@ python3 training/kor_kamera_sinama.py --compare cikti/cpu_raw.json cikti/tidl_ra
 python3 -m unittest discover -s tests -p test_kor_kamera_denetim.py -v
 ```
 
-## 6. Sınırlar ve Dosya Notu
+## 7. Sınırlar ve Dosya Notu
 
 Bu sınama sentetik kamera ve host emülasyonu koşullarını ölçer. Gerçek mercek bozulması, parlama, ortam gölgesi, üç boyutlu metal yansımaları ve fiziksel O1 kartı başarımı için [saha protokolü](../SAHA.md) ayrıca uygulanmalıdır. Dondurulmuş dosya bütünlüğünü korumak için `training/kor_kamera_sinama.py` (`b0f2cff9`) ve `PLAN.md` bayt düzeyinde saklandı. Bu dosyalarda kişisel veri yoktur. Betiğin 121. satırındaki isteğe bağlı Poppler yedek yolu `--mat-png` verildiğinde kullanılmaz.
