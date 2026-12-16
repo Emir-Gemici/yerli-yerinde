@@ -62,7 +62,7 @@ Kamera yalnızca **Tarayıcı Kamerasını Başlat** düğmesine bastığınızd
 ## 4. Referans Alma ve Karar Güvenliği
 
 1. Doğru dizilmiş kiti altlığa yerleştirin ve dört köşe işaretinin algılandığını doğrulayın.
-2. **Referans Al** düğmesine basın; sistem art arda iki kararlı kare doğrulandığında hizalanmış görüntüyü bellekte referans olarak kodlar. Canlı kamera modlarında referans kendi karesiyle karşılaştırılıp anında **KİT TAMAM** gösterilmez; yeni gelen kararlı kareler doğrulandığında karar verilir.
+2. **Referans Al** düğmesine basın; sistem art arda iki kararlı kare doğrulandığında hizalanmış görüntüyü bellekte referans olarak kodlar. Canlı kamera modlarında referans kendi karesiyle karşılaştırılıp anında **KİT TAMAM** gösterilmez; yeni gelen kararlı kareler doğrulandığında karar verilir. Her tarayıcı sekmesi bellek içi bir `client_id` ile çalışır; aynı sunucuda yeni açılan bir sekme önceki oturumun referansını sessizce devralmaz ve açıkça yeni **Referans Al** bekler (aynı sekme içindeki geçici işaret kaybı veya `>2 sn` akış kesintisinde geçerli referans korunur). Bu ayrım yalnızca yanlışlıkla eski referans kullanımını önleyen arayüz oturum temizliğidir, erişim kontrolü sınırı değildir.
 3. **Hareket, İşaret Kaybı, Akış Durması ve Titreşimde Karar Temizleme:**
    - Eliniz altlığın üzerine girdiğinde, tek bir gözde parça oynadığında veya ani ışık değişimi yaşandığında sistem hareketi algılar ve **önceki kararı anında siler** (`Hareket Algılandı`). Görüntü art arda iki kare sabitlenince yeni karar üretilir.
    - Dört ArUco işaretinden herhangi biri kapandığında veya altlık kadrajdan çıktığında **önceki karar anında silinir** (`İşaret Kaybı`).
