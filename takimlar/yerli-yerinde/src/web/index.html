@@ -32,6 +32,9 @@
       </nav>
 
       <div class="topbar-meta">
+        <div class="pill pill-mode" title="Aktif çalışma modu">
+          <span id="top-mode">Prova</span>
+        </div>
         <div class="pill pill-engine" title="Aktif çıkarım motoru">
           <span class="dot"></span>
           <span id="top-engine">Yükleniyor…</span>
@@ -203,10 +206,56 @@
         <div class="card actions-card">
           <div class="card-head">
             <h2>Düzeltme Önerileri</h2>
-            <span id="actions-count" class="count-badge">0</span>
+            <div class="card-head-tools">
+              <button type="button" id="btn-first-error" class="btn btn-xs btn-outline is-hidden">İlk Hata</button>
+              <span id="actions-count" class="count-badge">0</span>
+            </div>
           </div>
           <ol id="actions-list" class="actions-list"></ol>
           <div id="actions-empty" class="empty-note">Henüz düzeltme önerisi yok.</div>
+        </div>
+
+        <div class="card inspector-card">
+          <div class="card-head">
+            <h2>Seçili Göz — Yakın Karşılaştırma</h2>
+            <div class="card-head-tools">
+              <div id="inspector-pair-switch" class="pair-switch is-hidden" role="group" aria-label="İlgili gözler"></div>
+              <button type="button" id="btn-crop-zoom" class="btn btn-xs btn-outline" aria-haspopup="dialog">Büyüt</button>
+              <span id="inspector-slot" class="slot-pill">A1</span>
+            </div>
+          </div>
+          <div class="crop-compare">
+            <div class="crop-col">
+              <span class="crop-label">Referans</span>
+              <div class="crop-frame crop-zoomable" role="button" tabindex="0" aria-label="Referans ve Güncel kırpımlarını büyüt">
+                <canvas id="crop-ref" width="192" height="192" aria-label="Seçili göz referans kırpımı"></canvas>
+                <span id="crop-ref-empty" class="crop-empty">Referans yok</span>
+              </div>
+            </div>
+            <div class="crop-col">
+              <span class="crop-label">Güncel</span>
+              <div class="crop-frame crop-zoomable" role="button" tabindex="0" aria-label="Referans ve Güncel kırpımlarını büyüt">
+                <canvas id="crop-now" width="192" height="192" aria-label="Seçili göz güncel kırpımı"></canvas>
+                <span id="crop-now-empty" class="crop-empty">Görüntü yok</span>
+              </div>
+            </div>
+          </div>
+          <div class="inspector-body">
+            <div class="inspector-stat">
+              <span>Durum</span>
+              <strong id="inspector-state">—</strong>
+            </div>
+            <div class="inspector-stat">
+              <span>Özellik Mesafesi</span>
+              <strong id="inspector-dist">—</strong>
+            </div>
+          </div>
+          <div id="inspector-quick" class="inspector-quick">
+            <button type="button" class="mini-btn" data-quick="restore">Doğru</button>
+            <button type="button" class="mini-btn" data-quick="remove">Eksik</button>
+            <button type="button" class="mini-btn" data-quick="wrong">Yanlış</button>
+            <button type="button" class="mini-btn" data-quick="extra">Fazla</button>
+          </div>
         </div>
 
         <div class="card telemetry-card">
@@ -244,31 +293,39 @@
             </div>
           </div>
         </div>
-
-        <div class="card inspector-card">
-          <div class="card-head">
-            <h2>Seçili Göz</h2>
-            <span id="inspector-slot" class="slot-pill">A1</span>
-          </div>
-          <div class="inspector-body">
-            <div class="inspector-stat">
-              <span>Durum</span>
-              <strong id="inspector-state">—</strong>
-            </div>
-            <div class="inspector-stat">
-              <span>Özellik Mesafesi</span>
-              <strong id="inspector-dist">—</strong>
-            </div>
-          </div>
-          <div id="inspector-quick" class="inspector-quick">
-            <button type="button" class="mini-btn" data-quick="restore">Doğru</button>
-            <button type="button" class="mini-btn" data-quick="remove">Eksik</button>
-            <button type="button" class="mini-btn" data-quick="wrong">Yanlış</button>
-            <button type="button" class="mini-btn" data-quick="extra">Fazla</button>
-          </div>
-        </div>
       </aside>
     </main>
+
+    <div id="crop-modal" class="crop-modal is-hidden" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+      <div class="crop-modal-card">
+        <div class="crop-modal-head">
+          <div class="crop-modal-title-wrap">
+            <h2 id="modal-title">A1 — Yakın Karşılaştırma</h2>
+            <span id="modal-meta" class="modal-meta">—</span>
+          </div>
+          <div class="card-head-tools">
+            <div id="modal-pair-switch" class="pair-switch is-hidden" role="group" aria-label="İlgili gözler"></div>
+            <button type="button" id="btn-modal-close" class="btn btn-xs btn-outline">Kapat</button>
+          </div>
+        </div>
+        <div class="crop-modal-grid">
+          <div class="crop-col">
+            <span class="crop-label">Referans</span>
+            <div class="crop-modal-frame">
+              <canvas id="modal-crop-ref" width="288" height="288" aria-label="Büyütülmüş referans kırpımı"></canvas>
+              <span id="modal-crop-ref-empty" class="crop-empty">Referans yok</span>
+            </div>
+          </div>
+          <div class="crop-col">
+            <span class="crop-label">Güncel</span>
+            <div class="crop-modal-frame">
+              <canvas id="modal-crop-now" width="288" height="288" aria-label="Büyütülmüş güncel kırpımı"></canvas>
+              <span id="modal-crop-now-empty" class="crop-empty">Görüntü yok</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
 
     <div id="toast" class="toast is-hidden" role="status" aria-live="polite"></div>
   </div>

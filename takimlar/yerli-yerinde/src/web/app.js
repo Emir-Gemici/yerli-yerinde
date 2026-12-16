@@ -24,6 +24,7 @@
     toolBtns: Array.from(document.querySelectorAll(".tool-btn")),
     quickBtns: Array.from(document.querySelectorAll(".mini-btn")),
 
+    topMode: document.getElementById("top-mode"),
     topEngine: document.getElementById("top-engine"),
     topMs: document.getElementById("top-ms"),
     pdfLink: document.getElementById("pdf-link"),
@@ -65,6 +66,7 @@
     verdictMessage: document.getElementById("verdict-message"),
 
     actionsCount: document.getElementById("actions-count"),
+    btnFirstError: document.getElementById("btn-first-error"),
     actionsList: document.getElementById("actions-list"),
     actionsEmpty: document.getElementById("actions-empty"),
 
@@ -78,9 +80,26 @@
     refSource: document.getElementById("ref-source"),
 
     inspectorSlot: document.getElementById("inspector-slot"),
+    inspectorPairSwitch: document.getElementById("inspector-pair-switch"),
     inspectorState: document.getElementById("inspector-state"),
     inspectorDist: document.getElementById("inspector-dist"),
     inspectorQuick: document.getElementById("inspector-quick"),
+    btnCropZoom: document.getElementById("btn-crop-zoom"),
+    cropZoomables: Array.from(document.querySelectorAll(".crop-zoomable")),
+    cropRef: document.getElementById("crop-ref"),
+    cropRefEmpty: document.getElementById("crop-ref-empty"),
+    cropNow: document.getElementById("crop-now"),
+    cropNowEmpty: document.getElementById("crop-now-empty"),
+
+    cropModal: document.getElementById("crop-modal"),
+    modalTitle: document.getElementById("modal-title"),
+    modalMeta: document.getElementById("modal-meta"),
+    modalPairSwitch: document.getElementById("modal-pair-switch"),
+    btnModalClose: document.getElementById("btn-modal-close"),
+    modalCropRef: document.getElementById("modal-crop-ref"),
+    modalCropRefEmpty: document.getElementById("modal-crop-ref-empty"),
+    modalCropNow: document.getElementById("modal-crop-now"),
+    modalCropNowEmpty: document.getElementById("modal-crop-now-empty"),
 
     toast: document.getElementById("toast"),
   };
@@ -90,9 +109,16 @@
     view: "live",
     tool: "inspect",
     selectedSlot: "A1",
+    highlightedSlots: [],
+    activeActionIndex: -1,
+    lastAutoFocusKey: null,
     swapSource: null,
     lastRefImage: null,
     lastNowImage: null,
+    refImgObj: new Image(),
+    nowImgObj: new Image(),
+    refImgSrcLoaded: null,
+    nowImgSrcLoaded: null,
 
     browserStream: null,
     browserRunning: false,
@@ -115,6 +141,8 @@
     liveLastFreshAt: 0,
     stallWatchdog: null,
     toastTimer: null,
+    cropModalOpen: false,
+    cropModalOpener: null,
   };
 
   function invalidateBrowserRequests() {
@@ -168,6 +196,7 @@
 
   function clearLocalDecision(status, message) {
     app.lastNowImage = null;
+    syncCropImages();
     if (!app.state) return;
     app.state = {
       ...app.state,
@@ -241,8 +270,88 @@
         `</div>` +
         `<span class="cell-tag">Beklemede</span>`;
       btn.addEventListener("click", () => onCellClick(slot));
+      btn.addEventListener("keydown", (ev) => onCellKeydown(ev, slot));
       els.gridOverlay.appendChild(btn);
     });
+  }
+
+  function parseActionSlots(text) {
+    const matches = String(text || "").match(/\b([A-C][1-4])\b/g) || [];
+    const unique = [];
+    matches.forEach((m) => {
+      if (!unique.includes(m)) unique.push(m);
+    });
+    return unique;
+  }
+
+  function syncCropImages() {
+    if (app.lastRefImage !== app.refImgSrcLoaded) {
+      app.refImgSrcLoaded = app.lastRefImage;
+      if (app.lastRefImage) {
+        app.refImgObj.onload = () => {
+          if (app.state) renderCropPair(app.state);
+        };
+        app.refImgObj.src = app.lastRefImage;
+      } else {
+        app.refImgObj.removeAttribute("src");
+      }
+    }
+    if (app.lastNowImage !== app.nowImgSrcLoaded) {
+      app.nowImgSrcLoaded = app.lastNowImage;
+      if (app.lastNowImage) {
+        app.nowImgObj.onload = () => {
+          if (app.state) renderCropPair(app.state);
+        };
+        app.nowImgObj.src = app.lastNowImage;
+      } else {
+        app.nowImgObj.removeAttribute("src");
+      }
+    }
+  }
+
+  function focusFirstError(s) {
+    if (!s || !s.decision) return false;
+    const actions = Array.isArray(s.decision.actions) ? s.decision.actions : [];
+    if (actions.length > 0) {
+      const slots = parseActionSlots(actions[0]);
+      if (slots.length > 0) {
+        app.activeActionIndex = 0;
+        app.highlightedSlots = slots;
+        app.selectedSlot = slots[0];
+        return true;
+      }
+    }
+    const cells = Array.isArray(s.decision.cells) ? s.decision.cells : [];
+    const firstBad = cells.find((c) => c.state !== "ok");
+    if (firstBad) {
+      app.activeActionIndex = -1;
+      app.highlightedSlots = [firstBad.slot];
+      app.selectedSlot = firstBad.slot;
+      return true;
+    }
+    return false;
+  }
+
+  function onCellKeydown(ev, slot) {
+    const grid = (app.state && app.state.grid) || [
+      "A1", "A2", "A3", "A4", "B1", "B2", "B3", "B4", "C1", "C2", "C3", "C4",
+    ];
+    const idx = grid.indexOf(slot);
+    if (idx < 0) return;
+    let nextIdx = null;
+    if (ev.key === "ArrowRight") nextIdx = idx % 4 < 3 ? idx + 1 : idx;
+    else if (ev.key === "ArrowLeft") nextIdx = idx % 4 > 0 ? idx - 1 : idx;
+    else if (ev.key === "ArrowDown") nextIdx = idx + 4 < grid.length ? idx + 4 : idx;
+    else if (ev.key === "ArrowUp") nextIdx = idx - 4 >= 0 ? idx - 4 : idx;
+    if (nextIdx === null || nextIdx === idx) return;
+    ev.preventDefault();
+    const targetSlot = grid[nextIdx];
+    app.selectedSlot = targetSlot;
+    app.highlightedSlots = [];
+    app.activeActionIndex = -1;
+    render();
+    const targetBtn = els.gridOverlay.querySelector(`.cell[data-slot="${targetSlot}"]`);
+    if (targetBtn) targetBtn.focus();
   }
 
   function mergeState(next) {
@@ -263,8 +372,26 @@
       app.lastNowImage = null;
     }
     app.state = next;
+    syncCropImages();
     if (!els.gridOverlay.children.length && Array.isArray(next.grid)) {
       buildGridCells(next.grid);
+    }
+    if (next.decision && !next.decision.ok && Array.isArray(next.decision.cells)) {
+      const badSlots = next.decision.cells.filter((c) => c.state !== "ok").map((c) => c.slot);
+      const focusKey = `${next.mode}:${next.scenario}:${badSlots.join(",")}`;
+      if (focusKey !== app.lastAutoFocusKey) {
+        app.lastAutoFocusKey = focusKey;
+        if (!badSlots.includes(app.selectedSlot)) {
+          focusFirstError(next);
+        } else {
+          app.highlightedSlots = [];
+          app.activeActionIndex = -1;
+        }
+      }
+    } else {
+      app.lastAutoFocusKey = null;
+      app.highlightedSlots = [];
+      app.activeActionIndex = -1;
     }
     render();
   }
@@ -274,6 +401,17 @@
     if (!s) return;
 
     // Top bar
+    const modeLabel =
+      s.mode === "demo"
+        ? "Prova"
+        : s.mode === "browser"
+        ? app.browserRunning ? "Canlı · Tarayıcı" : "Tarayıcı · Kapalı"
+        : s.usb_active ? "Canlı · USB" : "USB · Kapalı";
+    els.topMode.textContent = modeLabel;
+    els.topMode.parentElement.classList.toggle(
+      "is-live",
+      (s.mode === "browser" && app.browserRunning) || (s.mode === "usb" && s.usb_active)
+    );
     els.topEngine.textContent = s.engine_name || "—";
     const inferMs = s.metrics && s.metrics.infer_ms != null ? `${s.metrics.infer_ms.toFixed(1)} ms` : "— ms";
     els.topMs.textContent = inferMs;
@@ -368,7 +506,9 @@
       const cellData = overlayMuted ? null : cellsBySlot[slot];
       el.classList.remove("state-ok", "state-missing", "state-extra", "state-wrong", "state-cleared");
       el.classList.toggle("is-selected", slot === app.selectedSlot);
+      el.classList.toggle("is-action-focus", app.highlightedSlots.includes(slot));
       el.classList.toggle("is-swap-source", slot === app.swapSource);
+      el.setAttribute("aria-selected", slot === app.selectedSlot ? "true" : "false");
 
       const distEl = el.querySelector(".cell-dist");
       const tagEl = el.querySelector(".cell-tag");
@@ -406,12 +546,45 @@
     // Actions list (cleared whenever s.decision is null)
     const actions = s.decision && Array.isArray(s.decision.actions) ? s.decision.actions : [];
     els.actionsCount.textContent = String(actions.length);
+    els.btnFirstError.classList.toggle("is-hidden", actions.length === 0);
     els.actionsList.innerHTML = "";
     if (actions.length > 0) {
       els.actionsEmpty.classList.add("is-hidden");
-      actions.forEach((txt) => {
+      actions.forEach((txt, idx) => {
         const li = document.createElement("li");
-        li.textContent = txt;
+        const slots = parseActionSlots(txt);
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "action-btn";
+        if (idx === app.activeActionIndex) btn.classList.add("is-active");
+        btn.setAttribute("aria-label", `Adım ${idx + 1}: ${txt}`);
+
+        const stepEl = document.createElement("span");
+        stepEl.className = "action-step";
+        stepEl.textContent = `${idx + 1}.`;
+        btn.appendChild(stepEl);
+
+        if (slots.length > 0) {
+          const badgeEl = document.createElement("span");
+          badgeEl.className = "action-slots";
+          badgeEl.textContent = slots.join(" ↔ ");
+          btn.appendChild(badgeEl);
+        }
+
+        const textEl = document.createElement("span");
+        textEl.className = "action-text";
+        textEl.textContent = txt;
+        btn.appendChild(textEl);
+
+        btn.addEventListener("click", () => {
+          app.activeActionIndex = idx;
+          app.highlightedSlots = slots;
+          if (slots.length > 0) {
+            app.selectedSlot = slots[0];
+          }
+          render();
+        });
+        li.appendChild(btn);
         els.actionsList.appendChild(li);
       });
     } else {
@@ -491,7 +664,7 @@
     els.btnQuickRef.classList.toggle("is-pending", anyPendingRef);
 
     // Inspector
-    renderInspector(cellsBySlot[app.selectedSlot] || null);
+    renderInspector(cellsBySlot[app.selectedSlot] || null, s);
   }
 
   function renderStatusBadge(s) {
@@ -588,19 +761,139 @@
     els.verdictMessage.textContent = s.message || "";
   }
 
-  function renderInspector(cellData) {
-    els.inspectorSlot.textContent = app.selectedSlot;
-    if (!cellData) {
-      els.inspectorState.textContent = "Beklemede";
-      els.inspectorDist.textContent = "—";
-      return;
+  function drawSlotCrop(canvas, imgObj, slotIndex) {
+    const ctx = canvas.getContext("2d");
+    const w = canvas.width;
+    const h = canvas.height;
+    ctx.clearRect(0, 0, w, h);
+    if (!imgObj || !imgObj.complete || !imgObj.naturalWidth || !imgObj.naturalHeight || slotIndex < 0) {
+      return false;
     }
-    els.inspectorState.textContent = (STATE_META[cellData.state] || {}).label || cellData.state;
-    els.inspectorDist.textContent = typeof cellData.distance === "number" ? cellData.distance.toFixed(4) : "—";
+    const row = Math.floor(slotIndex / 4);
+    const col = slotIndex % 4;
+    const cw = imgObj.naturalWidth / 4;
+    const ch = imgObj.naturalHeight / 3;
+    ctx.drawImage(imgObj, col * cw, row * ch, cw, ch, 0, 0, w, h);
+    return true;
+  }
+
+  function renderCropTarget(refCanvas, refEmpty, nowCanvas, nowEmpty, s, slotIndex) {
+    const canShowRef = Boolean(s && s.has_reference && app.lastRefImage);
+    const refDrawn = canShowRef && drawSlotCrop(refCanvas, app.refImgObj, slotIndex);
+    if (!refDrawn) {
+      const ctx = refCanvas.getContext("2d");
+      ctx.clearRect(0, 0, refCanvas.width, refCanvas.height);
+      refEmpty.textContent = canShowRef ? "Yükleniyor…" : "Referans yok";
+      refEmpty.classList.remove("is-hidden");
+    } else {
+      refEmpty.classList.add("is-hidden");
+    }
+
+    const stoppedStatuses = ["stale_frame", "no_markers", "camera_idle", "demo_unavailable"];
+    const canShowNow = Boolean(s && app.lastNowImage && !stoppedStatuses.includes(s.status));
+    const nowDrawn = canShowNow && drawSlotCrop(nowCanvas, app.nowImgObj, slotIndex);
+    if (!nowDrawn) {
+      const ctx = nowCanvas.getContext("2d");
+      ctx.clearRect(0, 0, nowCanvas.width, nowCanvas.height);
+      if (s && s.status === "stale_frame") nowEmpty.textContent = "Akış durdu";
+      else if (s && s.status === "no_markers") nowEmpty.textContent = "İşaret kaybı";
+      else if (s && s.status === "camera_idle") nowEmpty.textContent = "Kamera kapalı";
+      else nowEmpty.textContent = canShowNow ? "Yükleniyor…" : "Görüntü yok";
+      nowEmpty.classList.remove("is-hidden");
+    } else {
+      nowEmpty.classList.add("is-hidden");
+    }
+  }
+
+  function renderCropPair(s) {
+    const grid = (s && Array.isArray(s.grid) && s.grid.length === 12)
+      ? s.grid
+      : ["A1", "A2", "A3", "A4", "B1", "B2", "B3", "B4", "C1", "C2", "C3", "C4"];
+    const slotIndex = grid.indexOf(app.selectedSlot);
+
+    renderCropTarget(els.cropRef, els.cropRefEmpty, els.cropNow, els.cropNowEmpty, s, slotIndex);
+    if (app.cropModalOpen) {
+      renderCropTarget(
+        els.modalCropRef,
+        els.modalCropRefEmpty,
+        els.modalCropNow,
+        els.modalCropNowEmpty,
+        s,
+        slotIndex
+      );
+    }
+  }
+
+  function openCropModal(openerEl = null) {
+    app.cropModalOpen = true;
+    app.cropModalOpener = openerEl || document.activeElement;
+    els.cropModal.classList.remove("is-hidden");
+    render();
+    els.btnModalClose.focus();
+  }
+
+  function closeCropModal() {
+    if (!app.cropModalOpen) return;
+    app.cropModalOpen = false;
+    els.cropModal.classList.add("is-hidden");
+    if (app.cropModalOpener && typeof app.cropModalOpener.focus === "function") {
+      app.cropModalOpener.focus();
+    }
+    app.cropModalOpener = null;
+  }
+
+  function renderPairButtons(container) {
+    container.innerHTML = "";
+    if (app.highlightedSlots.length >= 2) {
+      container.classList.remove("is-hidden");
+      app.highlightedSlots.forEach((sl) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "pair-btn" + (sl === app.selectedSlot ? " is-active" : "");
+        b.textContent = sl;
+        b.addEventListener("click", () => {
+          app.selectedSlot = sl;
+          render();
+        });
+        container.appendChild(b);
+      });
+    } else {
+      container.classList.add("is-hidden");
+    }
+  }
+
+  function renderInspector(cellData, s) {
+    els.inspectorSlot.textContent = app.selectedSlot;
+    renderPairButtons(els.inspectorPairSwitch);
+    renderCropPair(s);
+
+    let stateText = "Beklemede";
+    let distText = "—";
+    if (!cellData) {
+      if (s && s.status === "stale_frame") stateText = "Akış durdu";
+      else if (s && s.status === "moving") stateText = "Hareket";
+      else if (s && s.status === "no_markers") stateText = "İşaret kaybı";
+      else if (s && s.status === "camera_idle") stateText = "Kamera kapalı";
+    } else {
+      stateText = (STATE_META[cellData.state] || {}).label || cellData.state;
+      distText = typeof cellData.distance === "number" ? cellData.distance.toFixed(4) : "—";
+    }
+    els.inspectorState.textContent = stateText;
+    els.inspectorDist.textContent = distText;
+
+    if (app.cropModalOpen) {
+      els.modalTitle.textContent = `${app.selectedSlot} — Yakın Karşılaştırma`;
+      els.modalMeta.textContent = distText === "—" ? stateText : `${stateText} · d=${distText}`;
+      renderPairButtons(els.modalPairSwitch);
+    }
   }
 
   async function onCellClick(slot) {
     app.selectedSlot = slot;
+    if (!app.highlightedSlots.includes(slot)) {
+      app.highlightedSlots = [];
+      app.activeActionIndex = -1;
+    }
     const s = app.state;
     if (!s || s.mode !== "demo" || app.tool === "inspect") {
       app.swapSource = null;
@@ -1060,6 +1353,30 @@
   els.btnUsbRef.addEventListener("click", captureReference);
   els.btnUsbClear.addEventListener("click", clearReference);
   els.btnQuickRef.addEventListener("click", captureReference);
+  els.btnFirstError.addEventListener("click", () => {
+    if (app.state && focusFirstError(app.state)) render();
+  });
+
+  els.btnCropZoom.addEventListener("click", () => openCropModal(els.btnCropZoom));
+  els.cropZoomables.forEach((el) => {
+    el.addEventListener("click", () => openCropModal(el));
+    el.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter" || ev.key === " ") {
+        ev.preventDefault();
+        openCropModal(el);
+      }
+    });
+  });
+  els.btnModalClose.addEventListener("click", closeCropModal);
+  els.cropModal.addEventListener("click", (ev) => {
+    if (ev.target === els.cropModal) closeCropModal();
+  });
+  document.addEventListener("keydown", (ev) => {
+    if (ev.key === "Escape" && app.cropModalOpen) {
+      ev.preventDefault();
+      closeCropModal();
+    }
+  });
 
   window.addEventListener("beforeunload", () => {
     if (app.browserRunning && navigator.sendBeacon) {

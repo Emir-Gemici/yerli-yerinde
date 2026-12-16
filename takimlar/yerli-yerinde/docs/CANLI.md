@@ -68,6 +68,11 @@ Kamera yalnızca **Tarayıcı Kamerasını Başlat** düğmesine bastığınızd
    - Dört ArUco işaretinden herhangi biri kapandığında veya altlık kadrajdan çıktığında **önceki karar anında silinir** (`İşaret Kaybı`).
    - Tarayıcı veya USB kameradan yeni kare gelmediğinde, aynı görüntü donduğunda ya da akış durakladığında **önceki karar hızla temizlenir** (`Akış Durdu`); ekranda eski onay veya düzeltme adımı bırakılmaz.
    - Sınır durumlarda tek karelik sınıf ya da takas önerisi titremesi yaşandığında sistem anında onay vermez; karar ve düzeltme adımları kısa aralıkta art arda iki kararlı karede aynı kaldığında onaylanır.
+4. **Seçili Göz Yakın Karşılaştırma ve Öneri Takibi**
+   - Sağ paneldeki **Seçili Göz — Yakın Karşılaştırma** kartı, seçilen gözün **Referans** ve **Güncel** karelerinden alınan gerçek kırpımlarını aynı ölçekte yan yana gösterir. Kırpımlara tıklayarak veya klavyeyle (`Enter` / `Boşluk` ya da **Büyüt** düğmesi) iki gerçek kırpımı daha büyük pencerede inceleyip `Esc` ile kapatabilirsiniz.
+   - **Düzeltme Önerileri** listesindeki herhangi bir adıma tıklandığında (veya **İlk Hata** düğmesi kullanıldığında) ilgili göz veya takas çifti 12 gözlü ızgarada vurgulanır ve yakın karşılaştırmada açılır. Izgara gözleri ok tuşlarıyla da gezilebilir.
+   - Dar telefon ekranlarında ızgara üzerindeki `d=` mesafe etiketi gizlenir, ayrıntılı durum ve mesafe yalnızca seçili göz kartında gösterilir ve anlık karar kontrol araçlarının üzerinde yer alır.
+   - Kamera kapandığında, işaret kaybolduğunda veya akış durduğunda (`Akış Durdu`) güncel kırpım alanı da temizlenir, eski görüntü güncel karar gibi gösterilmez.
 
 ## 5. Sorun Giderme
 
