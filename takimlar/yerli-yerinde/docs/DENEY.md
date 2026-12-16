@@ -70,7 +70,7 @@ Düşük çözünürlük, sert gölge ve JPEG sıkıştırma stres sınaması ([
 
 Ayrı bir geometri sınaması için Poppler yüklüyken `python3 tests/optics.py` çalıştırın. Gerçek PDF görüntüsü üzerinde sentetik prova kitleri 640, 800, 1024 ve 1280 piksel genişlikte perspektif, aydınlatma, renk ve JPEG değişimleriyle sınanır. 96 çiftte hizalama sonrası sınıflar doğrudan prova görüntüsüyle aynı kaldı. Bir işareti örtülen 96 kare reddedildi. Bu bir tutarlılık sınamasıdır. Kamera başarısı olarak yorumlanmamalıdır.
 
-Eğitim ve 288 çift verisinden bağımsız 240 özgün prosedürel çift ile 24 olumsuz kontrolde CPU ve TI SDK 11.0 INT16 emülasyonunu karşılaştıran ek kayıt [kör sentetik kamera sınaması raporundadır](kor-kamera/RAPOR.md).
+Eğitim ve 288 çift verisinden bağımsız 240 özgün prosedürel çift ile 24 olumsuz kontrolde CPU ve TI SDK 11.0 INT16 emülasyonunu karşılaştıran ek kayıt [kör sentetik kamera sınaması raporundadır](kor-kamera/RAPOR.md). Doğrudan taşıma ve takas önerisi eşleştirme kuralının (ikinci nesil `compare()`) bozulma dayanıklılığı ve ayrı 240 çiftlik eylem kıyaslamaları [eylem raporunda](EYLEM.md) ve [eylem-v2.json](olcum-pc/eylem-v2.json) dosyasında kayıtlıdır.
 
 ## Eğitim ve testin ayrımı
 

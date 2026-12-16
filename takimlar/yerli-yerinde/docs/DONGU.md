@@ -48,7 +48,7 @@
 - **Özdeş / tekrarlı veya çok benzer parçalar:** Satır ya da sütundaki ikinci en iyi aday mesafesi yakın kaldığında marj koşulu sağlanmaz; yanlış yönlendirme yerine güvenli `"<göz> parçasını referansla karşılaştırın."` uyarısına düşülür.
 - **Kapalı olmayan zincirler:** Döngüdeki bir parça sette olmayan başka bir parçayla değiştirildiyse veya bir göz boşsa çevrim kapanmaz ve kesin takas talimatı verilmez.
 - **Gürültülü / düşük ışıkta yüksek kenar mesafesi:** Bir kenarın mesafesi `0.08` sınırını aşarsa `k ≥ 3` çevrim planı üretilmez; sistem genel uyarı verir.
-- **Boş göz taşıması:** Tekil `missing + extra` durumları mevcut `match(i, j)` yoluyla `"<kaynak> parçasını <hedef> gözüne taşıyın."` olarak korunur.
+- **Boş göz taşıması ve kalan aday eşleşmeleri** · `permutation_cycles` dışında kalan `wrong` gözlerinde kapalı çevrimler (`k ≥ 2`, `d ≤ 0,14`) ve `missing + extra` gözlerinde en küçük mesafeden başlayan kısmi atama (`d ≤ 0,08`) uygulanır. Her aday kenar tüm dolu gözlerde karşılıklı en yakın komşu koşulunu (taşımalarda `1,5 × d < en yakın rakip`), çözülmemiş gözler arasında `2 × d + 0,03` rakip marjını ve yalnızca aday hücrelerde beyaz dengeli 64×64 radyal şekil tutarlılığını (`uw1` ve yumuşak radyal profil) geçmezse doğrudan yönlendirme yerine güvenli ayrık ekle/çıkar veya elle karşılaştırma önerisine düşülür. Ayrıntılı parametreler, bozulma dayanıklılığı ve 240 çiftlik eylem kıyaslamaları [EYLEM.md](EYLEM.md) belgesindedir.
 
 ---
 

@@ -68,7 +68,7 @@ sudo python3 olcum/calistir.py --takim yerli-yerinde
 
 Kart kontrolünde hata alırsanız [çıkış kodları tablosuna](docs/O1.md#tek-komutla-ilk-kontrol) bakın. Uygulama `auto` modunda CPU ile de açılır. TIDL doğrulaması için `o1_hazir.py` komutunun başarıyla tamamlanması ve kartın teyit edilmesi gerekir.
 
-[Canlı kullanım ve SSH tüneli](docs/CANLI.md) · [O1 kurulumu ve ölçüm](docs/O1.md) · [Teslim hazırlıkları](docs/TESLIM.md)
+[Canlı kullanım ve SSH tüneli](docs/CANLI.md) · [O1 kurulumu ve ölçüm](docs/O1.md) · [Tek komutlu O1 kanıt aracı](src/kart_olc.py) · [Teslim hazırlıkları](docs/TESLIM.md)
 
 ## Model
 
@@ -104,7 +104,7 @@ Aşağıdaki ölçümler bilgisayar CPU ve TI SDK 11.0 AM67A INT16 host emülasy
 
 **Hata analizi** · Ana 288 çiftteki 6 göz hatasının tamamı yanlış parçanın kabul edilmesiydi. 3 kitte tek hata buydu, kalan 3 kit başka hataları sayesinde uyarı aldı. 240 çiftlik kör kamera sınamasında 24 olumsuz kontrol karesinin tamamı (`24 / 24`) reddedildi.
 
-[Ölçüm dosyası](docs/olcum-pc/sonuc.json) · [Her örneğin tahmini](docs/olcum-pc/ayrinti.json) · [İki koşuyu doğrulama](docs/O1.md#iki-çalıştırma-arasındaki-farkı-bulma) · [Veri ayrımı, deneyi tekrarlama ve sınırlar](docs/DENEY.md) · [Kör sentetik kamera raporu](docs/kor-kamera/RAPOR.md)
+[Ölçüm dosyası](docs/olcum-pc/sonuc.json) · [Her örneğin tahmini](docs/olcum-pc/ayrinti.json) · [İki koşuyu doğrulama](docs/O1.md#iki-çalıştırma-arasındaki-farkı-bulma) · [Doğrudan eylem eşleştirme](docs/EYLEM.md) · [Veri ayrımı, deneyi tekrarlama ve sınırlar](docs/DENEY.md) · [Kör sentetik kamera raporu](docs/kor-kamera/RAPOR.md)
 
 ## Demo videosu
 

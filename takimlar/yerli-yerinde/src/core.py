@@ -1,5 +1,6 @@
 """Yerli Yerinde camera geometry, one-shot descriptors and localized decisions."""
 from dataclasses import dataclass
+import math
 from pathlib import Path
 import threading
 
@@ -11,6 +12,7 @@ GRID = tuple(f"{row}{col}" for row in "ABC" for col in "1234")
 STATES = ("ok", "missing", "extra", "wrong")
 MARKERS = {7: (9, 9), 13: (268, 9), 27: (268, 181), 41: (9, 181)}
 THRESHOLD = .20
+_SHAPE_Y, _SHAPE_X = np.mgrid[0:58, 0:58].astype(np.float32)
 cv2.setNumThreads(2)
 
 
@@ -100,6 +102,7 @@ def prepare(grid):
 class Code:
     occupied: np.ndarray
     features: np.ndarray
+    ink: np.ndarray | None = None
 
 
 def _tidl_ready():
@@ -145,7 +148,7 @@ class Engine:
         data = out[0].reshape(32, 12).T
         vectors = data[:, 1:]
         unit = vectors / np.maximum(np.linalg.norm(vectors, axis=1, keepdims=True), 1e-7)
-        return Code(data[:, 0].copy() > 0, unit)
+        return Code(data[:, 0].copy() > 0, unit, x[0])
 
 
 def permutation_cycles(dist, present, seen):
@@ -219,6 +222,49 @@ def classify(ref, now, threshold=THRESHOLD):
     return labels, distances
 
 
+def _cell_shape(ink, slot):
+    """Cheap shift/rotation/lighting-tolerant radial shape summary of one white-balanced 64x64 cell."""
+    r, c = divmod(slot, 4)
+    crop = ink[:, r * 64 + 3 : r * 64 + 61, c * 64 + 3 : c * 64 + 61]
+    m = np.clip(crop, 0.0, 1.0).max(axis=0)
+    ring = np.concatenate([m[:3].ravel(), m[-3:].ravel(), m[3:-3, :3].ravel(), m[3:-3, -3:].ravel()])
+    bg = float(np.percentile(ring, 85))
+    excess = np.maximum(m - bg, 0.0)
+    peak = float(np.percentile(excess, 98.5))
+    if peak < 0.06:
+        return None
+    rel = excess / peak
+    w = np.maximum(rel - 0.22, 0.0)
+    mass = float(w.sum())
+    if mass < 1.0:
+        w = np.maximum(rel - 0.08, 0.0)
+        mass = float(w.sum())
+    if mass < 1e-3:
+        return None
+    cy = float((w * _SHAPE_Y).sum() / mass)
+    cx = float((w * _SHAPE_X).sum() / mass)
+    rad = np.hypot(_SHAPE_X - cx, _SHAPE_Y - cy)
+    r_rms = math.sqrt(max(1e-4, float((w * rad * rad).sum() / mass)))
+    ub = np.clip(np.rint((rad / r_rms) * 10.0).astype(np.int32), 0, 24)
+    updf = np.bincount(ub.ravel(), weights=w.ravel(), minlength=25).astype(np.float32)
+    ucdf = np.cumsum(updf / max(float(updf.sum()), 1e-6))
+    pos = np.clip(rad * 0.25, 0.0, 6.999)
+    lo = pos.astype(np.int32)
+    frac = pos - lo
+    srad = np.bincount(lo.ravel(), weights=(w * (1.0 - frac)).ravel(), minlength=8).astype(np.float32)
+    srad += np.bincount((lo + 1).ravel(), weights=(w * frac).ravel(), minlength=8).astype(np.float32)
+    srad /= max(float(np.linalg.norm(srad)), 1e-6)
+    return ucdf, srad
+
+
+def _shape_gap(a, b):
+    if a is None or b is None:
+        return 0.0, 0.0
+    uw1 = float(np.abs(a[0] - b[0]).sum()) * 0.1
+    srad = 1.0 - float(np.dot(a[1], b[1]))
+    return uw1, srad
+
+
 def compare(ref, now):
     labels, dist = classify(ref, now)
     cells = [dict(slot=slot, state=STATES[label], distance=round(float(dist[i, i]), 5))
@@ -229,26 +275,93 @@ def compare(ref, now):
         for a, b in cycle_swaps(cycle):
             actions.append(f"{GRID[a]} ile {GRID[b]} parçalarının yerini değiştirin.")
         done.update(cycle)
-    # Only propose a swap or a relocation if both assignments are unambiguous.
-    def match(i, j):
-        candidates = np.flatnonzero((dist[i] <= THRESHOLD) & now.occupied & (labels != 0))
-        sources = np.flatnonzero((dist[:, j] <= THRESHOLD) & ref.occupied & (labels != 0))
-        return len(candidates) == len(sources) == 1 and candidates[0] == j and sources[0] == i
 
-    for i, a in enumerate(GRID):
-        if i in done or not labels[i]:
+    n = len(GRID)
+    slots_idx = np.arange(n)
+    use_shape = ref.ink is not None and now.ink is not None
+    ref_shapes = {}
+    now_shapes = {}
+
+    def shape_of(cache, ink, slot):
+        if slot not in cache:
+            cache[slot] = _cell_shape(ink, slot)
+        return cache[slot]
+
+    def edge_ok(i, j, d_lim, ok_ratio, u_lim, s_lim):
+        d = float(dist[i, j])
+        if d > d_lim:
+            return False
+        # Global mutual nearest neighbor across all occupied slots (with ratio guard for single-edge moves).
+        row_all = dist[i, now.occupied & (slots_idx != j)]
+        col_all = dist[ref.occupied & (slots_idx != i), j]
+        sec_all = min(float(row_all.min()) if row_all.size else math.inf,
+                      float(col_all.min()) if col_all.size else math.inf)
+        if not (ok_ratio * d < sec_all):
+            return False
+        # Clear margin against all remaining unresolved slots (labels != 0 and not yet resolved).
+        unres_now = np.array([now.occupied[k] and labels[k] != 0 and k not in done and k != j for k in range(n)])
+        unres_ref = np.array([ref.occupied[k] and labels[k] != 0 and k not in done and k != i for k in range(n)])
+        row_err = dist[i, unres_now]
+        col_err = dist[unres_ref, j]
+        sec_err = min(float(row_err.min()) if row_err.size else math.inf,
+                      float(col_err.min()) if col_err.size else math.inf)
+        if not (2.0 * d + 0.03 < sec_err):
+            return False
+        # Candidate-only radial shape check on white-balanced 64x64 cells when available.
+        if use_shape:
+            uw1, srad = _shape_gap(shape_of(ref_shapes, ref.ink, i), shape_of(now_shapes, now.ink, j))
+            if uw1 > u_lim or srad > s_lim:
+                return False
+        return True
+
+    # Step A: Safe closed permutation cycles (k >= 2) among remaining wrong slots.
+    wrong_rem = [k for k in range(n) if labels[k] == 3 and k not in done]
+    if len(wrong_rem) >= 2:
+        nxt = {}
+        for a in wrong_rem:
+            best_b = min((b for b in wrong_rem if b != a), key=lambda b: float(dist[a, b]))
+            if edge_ok(a, best_b, 0.14, 1.0, 0.040, 0.030):
+                nxt[a] = best_b
+        visited = set()
+        extra_cycles = []
+        for start in sorted(nxt):
+            if start in visited:
+                continue
+            path = []
+            pos = {}
+            cur = start
+            while cur in nxt and cur not in visited and cur not in pos:
+                pos[cur] = len(path)
+                path.append(cur)
+                cur = nxt[cur]
+            if cur in pos:
+                cyc = path[pos[cur]:]
+                if len(cyc) >= 2:
+                    first = min(range(len(cyc)), key=lambda idx: cyc[idx])
+                    extra_cycles.append(tuple(cyc[first:] + cyc[:first]))
+            visited.update(path)
+        extra_cycles.sort(key=lambda cyc: cyc[0])
+        for cyc in extra_cycles:
+            for a, b in cycle_swaps(cyc):
+                actions.append(f"{GRID[a]} ile {GRID[b]} parçalarının yerini değiştirin.")
+            done.update(cyc)
+
+    # Step B: Safe partial best-first assignment for remaining missing <- extra moves.
+    miss_rem = [i for i in range(n) if labels[i] == 1 and i not in done]
+    extr_rem = [j for j in range(n) if labels[j] == 2 and j not in done]
+    cands = [
+        (float(dist[i, j]), i, j)
+        for i in miss_rem
+        for j in extr_rem
+        if edge_ok(i, j, 0.08, 1.5, 0.026, 0.016)
+    ]
+    cands.sort()
+    for _, i, j in cands:
+        if i in done or j in done:
             continue
-        for j, b in enumerate(GRID):
-            if i == j or j in done:
-                continue
-            if labels[i] == labels[j] == 3 and match(i, j) and match(j, i):
-                actions.append(f"{a} ile {b} parçalarının yerini değiştirin.")
-            elif labels[i] == 1 and labels[j] == 2 and match(i, j):
-                actions.append(f"{b} parçasını {a} gözüne taşıyın.")
-            else:
-                continue
-            done.update((i, j))
-            break
+        actions.append(f"{GRID[j]} parçasını {GRID[i]} gözüne taşıyın.")
+        done.update((i, j))
+
     for i, a in enumerate(GRID):
         if labels[i] and i not in done:
             actions.append(["", f"{a} gözüne eksik parçayı ekleyin.",
