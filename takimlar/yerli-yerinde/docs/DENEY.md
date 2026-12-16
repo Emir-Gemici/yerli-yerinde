@@ -17,7 +17,7 @@ python3 training/compile_tidl.py --dry-run --frames 50
 
 [TIDL emülasyon kaydı](olcum-pc/tidl-emulasyon.json) derleme seçeneklerini ve CPU ile karşılaştırmayı içerir. [C7x derlemesi](TIDL.md) için üç ardışık havuzlama katmanına geçildi. Önceki tahminlerle tüm 3.456 göz eşleşti.
 
-Fiziksel T3 Gemstone O1 (`Linux/aarch64`, `J722S`, `Ubuntu 22.04.5 LTS`, `t3-gem-o1-edgeai 11.0-3`, temiz `faba859` sürümü) üzerindeki 3 seri turluk doğrulama [olcum-o1/ozet.json](olcum-o1/ozet.json) altındadır. Aynı 288 sabit çift (3.456 göz) üzerinde zorunlu soğuma veya sıcaklık/güç kaydı olmadan seri koşulan 3 turda O1 CPU medyan `83,75` ms (`83,11–85,27`), O1 `TIDL EP` medyan `55,63` ms (`55,52–56,31`, `1,51×` hızlanma) ve yerel kartta internetsiz `olcum/calistir.py` medyan `55,69` ms (`55,67–56,12`, `basarili`, jüri kararı değildir) ölçüldü; tüm 3 turda CPU, TIDL, resmî betik ve PC kaydı arasında `0 / 3.456` göz farkı korundu. Canlı kamera ve video kaydı henüz yapılmadı.
+Fiziksel T3 Gemstone O1 (`Linux/aarch64`, `J722S`, `Ubuntu 22.04.5 LTS`, `t3-gem-o1-edgeai 11.0-3`, temiz `faba859` sürümü) üzerindeki 3 seri turluk doğrulama [olcum-o1/ozet.json](olcum-o1/ozet.json) altındadır. Aynı 288 sabit çift (3.456 göz) üzerinde zorunlu soğuma veya sıcaklık/güç kaydı olmadan seri koşulan 3 turda O1 CPU medyan `83,75` ms (`83,11–85,27`), O1 `TIDL EP` medyan `55,63` ms (`55,52–56,31`, `1,51×` hızlanma) ve yerel kartta internetsiz `olcum/calistir.py` medyan `55,69` ms (`55,67–56,12`, `basarili`, jüri kararı değildir) ölçüldü; tüm 3 turda CPU, TIDL, resmî betik ve PC kaydı arasında `0 / 3.456` göz farkı korundu. Güncel temiz `bcefdda` sürümünün ayrı tek-tur 288 ölçümü (`0 / 3.456` fark, CPU `85,42` ms, TIDL `55,59` ms [`1,54×`], internetsiz resmî `56,34` ms) ile gerçek O1 `240+24` kör sentetik kamera doğrulaması (`0,999234` F1, `239/240` tam, `0/266` yanlış tekil öneri, `24/24` red, aynı kartta `0/2.880` fark) [olcum-o1/BCEFDDA-OZET.md](olcum-o1/BCEFDDA-OZET.md) altındadır. Canlı kamera ve video kaydı henüz yapılmadı.
 
 ## Ölçüm tasarımı
 
@@ -115,7 +115,7 @@ Bir kiti belirli bir örnekle karşılaştırmakla bir sınıfın tüm örnekler
 - Her kitte altı dolu göz ve altı boş göz vardır. Referansta her sınıftan iki parça yer alır. Aynı sınıfı gösteren iki farklı fotoğraf, görünümleri farklı olsa bile doğru eş kabul edilir.
 - [Deney sonucunda](olcum-pc/farkli-kare.json) hata makro F1 değeri %72,95 oldu. Hatalı 54 kitin hepsi uyarı aldı. Sağlam 18 kitin tamamında en az bir yanlış alarm çıktı. Bir kit için bile 12 gözün tümü doğru sınıflandırılamadı.
 
-Bu nedenle bir gözde farklı kasa veya boyutları kabul eden bir üretim hattında her çeşidi aynı referansla denetlemeyin. Önce ayrı referanslar alın ve [saha protokolüyle](SAHA.md) gerçek alarm oranını ölçün. Bu deneme yalnızca görsel eşleştirme sınırını gösterir. Bileşenin elektriksel değerini belirlemez.
+Bu nedenle bir gözde farklı kasa veya boyutları kabul eden bir üretim hattında her çeşidi aynı referansla denetlemeyin. Operatöre yanlış `KİT TAMAM` vermemek için karar eşiği (`0,20`) gevşetilmez; her üretim varyantı için ayrı referans alın ve [saha protokolüyle](SAHA.md) gerçek alarm oranını ölçün. Bu deneme yalnızca görsel eşleştirme sınırını gösterir. Bileşenin elektriksel değerini belirlemez.
 
 Çalıştırmak için yukarıda bağlantısı verilen Gray3 arşivini kullanın.
 
