@@ -128,6 +128,8 @@
     browserAbort: null,
     browserCanvas: document.createElement("canvas"),
     browserPendingRef: false,
+    browserPendingRefToken: null,
+    browserPendingRefStartedAt: 0,
     browserTimer: null,
     browserBusy: false,
     browserLastVideoTime: null,
@@ -138,6 +140,13 @@
     usbTimer: null,
     usbBusy: false,
     usbPendingRef: false,
+    usbPendingRefToken: null,
+    usbPendingRefStartedAt: 0,
+    confirmedRefSeq: 0,
+    refUncertain: false,
+    serverModeGen: 0,
+    liveFrameSeq: 0,
+    refTokenSeq: 0,
     liveLastFreshAt: 0,
     stallWatchdog: null,
     toastTimer: null,
@@ -163,6 +172,31 @@
     app.usbBusy = false;
   }
 
+  function nextRefToken(prefix) {
+    app.refTokenSeq += 1;
+    return `${prefix}-${app.refTokenSeq}`;
+  }
+
+  function cancelPendingRef(reason = null, { mode = null, showWarn = true } = {}) {
+    let hadPending = false;
+    if (!mode || mode === "browser") {
+      if (app.browserPendingRef) hadPending = true;
+      app.browserPendingRef = false;
+      app.browserPendingRefToken = null;
+      app.browserPendingRefStartedAt = 0;
+    }
+    if (!mode || mode === "usb") {
+      if (app.usbPendingRef) hadPending = true;
+      app.usbPendingRef = false;
+      app.usbPendingRefToken = null;
+      app.usbPendingRefStartedAt = 0;
+    }
+    if (hadPending && showWarn && reason) {
+      showToast(reason);
+    }
+    return hadPending;
+  }
+
   function startStallWatchdog() {
     if (app.stallWatchdog) return;
     app.liveLastFreshAt = Date.now();
@@ -172,14 +206,25 @@
       const liveActive =
         (s.mode === "browser" && app.browserRunning) ||
         (s.mode === "usb" && s.usb_active);
-      if (!liveActive || !s.decision) return;
+      const pendingActive =
+        (s.mode === "browser" && app.browserPendingRef) ||
+        (s.mode === "usb" && app.usbPendingRef);
+      if (!liveActive || (!s.decision && !pendingActive)) return;
       if (Date.now() - app.liveLastFreshAt > 2000) {
         if (s.mode === "browser") {
           invalidateBrowserRequests();
+          cancelPendingRef(
+            "Akış geciktiği için referans isteği iptal edildi. Akış düzelince doğru kiti kontrol edip yeniden 'Referans Al' düğmesine basın.",
+            { mode: "browser" }
+          );
           clearLocalDecision("stale_frame", "Akış durdu — önceki karar temizlendi.");
           scheduleBrowserFrame(150);
         } else if (s.mode === "usb") {
           invalidateUsbRequests();
+          cancelPendingRef(
+            "Akış geciktiği için USB referans isteği iptal edildi. Akış düzelince doğru kiti kontrol edip yeniden 'Referans Al' düğmesine basın.",
+            { mode: "usb" }
+          );
           clearLocalDecision("stale_frame", "Akış durdu — önceki karar temizlendi.");
           scheduleUsbStep(150);
         }
@@ -354,11 +399,36 @@
     if (targetBtn) targetBtn.focus();
   }
 
-  function mergeState(next) {
+  function mergeState(next, { syncConfirmedRef = false } = {}) {
     if (!next) return;
-    if (next.ref_image) {
-      app.lastRefImage = next.ref_image;
+    if (next.stale_request) return;
+    if (typeof next.mode_gen === "number") {
+      app.serverModeGen = next.mode_gen;
+    }
+    if (syncConfirmedRef || next.mode === "demo") {
+      app.confirmedRefSeq = next.has_reference ? (next.ref_seq || 0) : 0;
+      app.refUncertain = false;
     } else if (!next.has_reference) {
+      app.confirmedRefSeq = 0;
+      app.refUncertain = false;
+    } else if (
+      typeof next.ref_seq === "number" &&
+      next.ref_seq !== app.confirmedRefSeq
+    ) {
+      app.refUncertain = true;
+      app.lastRefImage = null;
+      next = {
+        ...next,
+        status: "ref_uncertain",
+        decision: null,
+        message:
+          "Önceki referans kaydının yanıtı alınamadığı için sunucudaki referans doğrulanamadı. Doğru kiti yerleştirip 'Referans Al' düğmesine yeniden basın.",
+      };
+    }
+
+    if (next.ref_image && !app.refUncertain) {
+      app.lastRefImage = next.ref_image;
+    } else if (!next.has_reference || app.refUncertain) {
       app.lastRefImage = null;
     }
     if (next.now_image) {
@@ -522,6 +592,8 @@
         distEl.textContent = "";
         if (s.status === "moving") {
           tagEl.textContent = "Hareket";
+        } else if (s.status === "ref_uncertain") {
+          tagEl.textContent = "Referans belirsiz";
         } else if (s.status === "stale_frame") {
           tagEl.textContent = "Akış durdu";
         } else if (
@@ -589,7 +661,10 @@
       });
     } else {
       els.actionsEmpty.classList.remove("is-hidden");
-      if (
+      if (s.status === "ref_uncertain") {
+        els.actionsEmpty.textContent =
+          "Referans doğrulanamadı; doğru kit ile yeniden 'Referans Al' düğmesine basın.";
+      } else if (
         s.status === "moving" ||
         s.status === "no_markers" ||
         s.status === "stale_frame" ||
@@ -620,14 +695,18 @@
     }
 
     // Reference preview
-    if (app.lastRefImage && s.has_reference) {
+    if (app.lastRefImage && s.has_reference && !app.refUncertain) {
       els.refThumb.src = app.lastRefImage;
       els.refThumbEmpty.classList.add("is-hidden");
     } else {
       els.refThumb.removeAttribute("src");
       els.refThumbEmpty.classList.remove("is-hidden");
     }
-    els.refSource.textContent = s.has_reference && s.ref_source ? s.ref_source : "Henüz alınmadı";
+    els.refSource.textContent = app.refUncertain
+      ? "Doğrulanmadı — yeniden Referans Al"
+      : s.has_reference && s.ref_source
+      ? s.ref_source
+      : "Henüz alınmadı";
 
     // Camera buttons
     els.btnBrowserToggle.textContent = app.browserRunning
@@ -635,7 +714,7 @@
       : "Tarayıcı Kamerasını Başlat";
     els.btnBrowserToggle.classList.toggle("btn-danger", app.browserRunning);
     els.btnBrowserToggle.classList.toggle("btn-primary", !app.browserRunning);
-    els.btnBrowserRef.disabled = !app.browserRunning;
+    els.btnBrowserRef.disabled = !app.browserRunning || app.browserPendingRef;
     els.btnBrowserRef.textContent = app.browserPendingRef ? "Referans Bekleniyor…" : "Referans Al";
     els.btnBrowserRef.classList.toggle("is-pending", app.browserPendingRef);
 
@@ -644,7 +723,7 @@
       : "Kart Kamerasını Başlat";
     els.btnUsbToggle.classList.toggle("btn-danger", s.usb_active);
     els.btnUsbToggle.classList.toggle("btn-primary", !s.usb_active);
-    els.btnUsbRef.disabled = !s.usb_active;
+    els.btnUsbRef.disabled = !s.usb_active || app.usbPendingRef;
     els.btnUsbRef.textContent = app.usbPendingRef ? "Referans Bekleniyor…" : "Referans Al";
     els.btnUsbRef.classList.toggle("is-pending", app.usbPendingRef);
     els.usbDevice.disabled = s.usb_active;
@@ -654,8 +733,8 @@
 
     const canCaptureRef =
       (s.mode === "demo" && !!app.lastNowImage) ||
-      (s.mode === "browser" && app.browserRunning) ||
-      (s.mode === "usb" && s.usb_active);
+      (s.mode === "browser" && app.browserRunning && !app.browserPendingRef) ||
+      (s.mode === "usb" && s.usb_active && !app.usbPendingRef);
     const anyPendingRef =
       (s.mode === "browser" && app.browserPendingRef) ||
       (s.mode === "usb" && app.usbPendingRef);
@@ -682,6 +761,9 @@
     } else if (s.status === "no_markers") {
       badge.classList.add("status-warn");
       badge.textContent = "İşaret Kaybı — Karar Temizlendi";
+    } else if (s.status === "ref_uncertain") {
+      badge.classList.add("status-warn");
+      badge.textContent = "Referans Belirsiz — Yeniden Alın";
     } else if (s.status === "stale_frame") {
       badge.classList.add("status-warn");
       badge.textContent = "Akış Durdu — Karar Temizlendi";
@@ -729,8 +811,11 @@
       return;
     }
 
-    els.verdictCounts.textContent = "Karar yok";
-    if (s.status === "moving") {
+    els.verdictCounts.textContent = s.status === "ref_uncertain" ? "Karar engellendi" : "Karar yok";
+    if (s.status === "ref_uncertain") {
+      card.classList.add("verdict-warn");
+      els.verdictTitle.textContent = "REFERANS BELİRSİZ";
+    } else if (s.status === "moving") {
       card.classList.add("verdict-warn");
       els.verdictTitle.textContent = "HAREKET ALGILANDI";
     } else if (s.status === "no_markers") {
@@ -778,12 +863,16 @@
   }
 
   function renderCropTarget(refCanvas, refEmpty, nowCanvas, nowEmpty, s, slotIndex) {
-    const canShowRef = Boolean(s && s.has_reference && app.lastRefImage);
+    const canShowRef = Boolean(s && s.has_reference && app.lastRefImage && !app.refUncertain);
     const refDrawn = canShowRef && drawSlotCrop(refCanvas, app.refImgObj, slotIndex);
     if (!refDrawn) {
       const ctx = refCanvas.getContext("2d");
       ctx.clearRect(0, 0, refCanvas.width, refCanvas.height);
-      refEmpty.textContent = canShowRef ? "Yükleniyor…" : "Referans yok";
+      refEmpty.textContent = app.refUncertain
+        ? "Referans belirsiz"
+        : canShowRef
+        ? "Yükleniyor…"
+        : "Referans yok";
       refEmpty.classList.remove("is-hidden");
     } else {
       refEmpty.classList.add("is-hidden");
@@ -870,7 +959,8 @@
     let stateText = "Beklemede";
     let distText = "—";
     if (!cellData) {
-      if (s && s.status === "stale_frame") stateText = "Akış durdu";
+      if (s && s.status === "ref_uncertain") stateText = "Referans belirsiz";
+      else if (s && s.status === "stale_frame") stateText = "Akış durdu";
       else if (s && s.status === "moving") stateText = "Hareket";
       else if (s && s.status === "no_markers") stateText = "İşaret kaybı";
       else if (s && s.status === "camera_idle") stateText = "Kamera kapalı";
@@ -949,7 +1039,7 @@
         method: "POST",
         body: JSON.stringify({ mode }),
       });
-      mergeState(data);
+      mergeState(data, { syncConfirmedRef: true });
     } catch (err) {
       showToast(err.message);
     }
@@ -965,7 +1055,7 @@
         method: "POST",
         body: JSON.stringify({ scenario }),
       });
-      mergeState(data);
+      mergeState(data, { syncConfirmedRef: true });
     } catch (err) {
       showToast(err.message);
     }
@@ -974,28 +1064,32 @@
   async function captureReference() {
     if (!app.state) return;
     if (app.state.mode === "browser" && app.browserRunning) {
-      app.browserPendingRef = !app.browserPendingRef;
+      if (app.browserPendingRef) {
+        showToast("Referans isteği zaten bekleniyor…");
+        return;
+      }
+      app.browserPendingRef = true;
+      app.browserPendingRefToken = nextRefToken("b");
+      app.browserPendingRefStartedAt = Date.now();
       render();
-      showToast(
-        app.browserPendingRef
-          ? "Sonraki kararlı kare referans olarak kaydedilecek…"
-          : "Bekleyen referans isteği iptal edildi."
-      );
+      showToast("Sonraki kararlı kare referans olarak kaydedilecek…");
       return;
     }
     if (app.state.mode === "usb" && app.state.usb_active) {
-      app.usbPendingRef = !app.usbPendingRef;
+      if (app.usbPendingRef) {
+        showToast("USB referans isteği zaten bekleniyor…");
+        return;
+      }
+      app.usbPendingRef = true;
+      app.usbPendingRefToken = nextRefToken("u");
+      app.usbPendingRefStartedAt = Date.now();
       render();
-      showToast(
-        app.usbPendingRef
-          ? "Sonraki kararlı USB karesi referans olarak kaydedilecek…"
-          : "Bekleyen referans isteği iptal edildi."
-      );
+      showToast("Sonraki kararlı USB karesi referans olarak kaydedilecek…");
       return;
     }
     try {
       const data = await apiJson("/api/reference/capture", { method: "POST", body: "{}" });
-      mergeState(data);
+      mergeState(data, { syncConfirmedRef: true });
       showToast("Referans kaydedildi.");
     } catch (err) {
       showToast(err.message);
@@ -1003,13 +1097,12 @@
   }
 
   async function clearReference() {
-    app.browserPendingRef = false;
-    app.usbPendingRef = false;
+    cancelPendingRef(null, { showWarn: false });
     invalidateBrowserRequests();
     invalidateUsbRequests();
     try {
       const data = await apiJson("/api/reference/clear", { method: "POST", body: "{}" });
-      mergeState(data);
+      mergeState(data, { syncConfirmedRef: true });
       showToast("Referans temizlendi.");
     } catch (err) {
       showToast(err.message);
@@ -1058,7 +1151,10 @@
         track.addEventListener("mute", () => {
           if (app.browserRunning && streamId === app.browserStreamId) {
             app.browserMuted = true;
-            app.browserPendingRef = false;
+            cancelPendingRef(
+              "Kamera akışı durakladığı için referans isteği iptal edildi. Akış düzelince yeniden 'Referans Al' düğmesine basın.",
+              { mode: "browser" }
+            );
             clearTimeout(app.browserTimer);
             app.browserTimer = null;
             invalidateBrowserRequests();
@@ -1093,7 +1189,7 @@
     invalidateBrowserRequests();
     app.browserRunning = false;
     app.browserMuted = false;
-    app.browserPendingRef = false;
+    cancelPendingRef(null, { mode: "browser", showWarn: false });
     clearTimeout(app.browserTimer);
     app.browserTimer = null;
     if (!app.state || !app.state.usb_active) stopStallWatchdog();
@@ -1111,7 +1207,7 @@
         apiJson("/api/browser/stop", { method: "POST", body: "{}" }, 3000)
           .then((data) => {
             if (!app.browserRunning && app.state && app.state.mode === "browser") {
-              mergeState(reason ? { ...data, message: reason } : data);
+              mergeState(reason ? { ...data, message: reason } : data, { syncConfirmedRef: true });
             }
           })
           .catch(() => {});
@@ -1155,8 +1251,12 @@
       if (
         nowMs - app.browserLastVideoAdvanceAt > 1500 &&
         app.state &&
-        (app.state.decision || app.state.status !== "stale_frame")
+        (app.state.decision || app.browserPendingRef || app.state.status !== "stale_frame")
       ) {
+        cancelPendingRef(
+          "Kamera akışı durduğu için referans isteği iptal edildi. Akış düzelince yeniden 'Referans Al' düğmesine basın.",
+          { mode: "browser" }
+        );
         clearLocalDecision(
           "stale_frame",
           "Kamera akışı durdu — önceki karar temizlendi."
@@ -1188,8 +1288,24 @@
       );
       if (!blob || !app.browserRunning || streamId !== app.browserStreamId || reqId !== app.browserReqId) return;
 
+      if (app.browserPendingRef && Date.now() - app.browserPendingRefStartedAt > 4000) {
+        cancelPendingRef(
+          "Görüntü sabitlenemediği için referans isteği iptal edildi. Sabitlenince yeniden 'Referans Al' düğmesine basın.",
+          { mode: "browser" }
+        );
+      }
       const wantRef = app.browserPendingRef;
-      const url = wantRef ? "/api/frame?capture_ref=1" : "/api/frame";
+      const refToken = wantRef ? app.browserPendingRefToken : null;
+      const frameSeq = ++app.liveFrameSeq;
+      const params = new URLSearchParams({
+        mode_gen: String(app.serverModeGen),
+        frame_seq: String(frameSeq),
+      });
+      if (wantRef) {
+        params.set("capture_ref", "1");
+        if (refToken) params.set("ref_token", refToken);
+      }
+      const url = `/api/frame?${params.toString()}`;
       const resp = await fetchWithTimeout(
         url,
         {
@@ -1204,19 +1320,35 @@
 
       const data = await resp.json().catch(() => ({}));
       if (resp.ok) {
+        if (data.stale_request) return;
         if (data.status !== "stale_frame") app.liveLastFreshAt = Date.now();
         if (wantRef && data.reference_captured === true) {
-          app.browserPendingRef = false;
+          cancelPendingRef(null, { mode: "browser", showWarn: false });
+          app.confirmedRefSeq = data.ref_seq || 0;
+          app.refUncertain = false;
           showToast("Referans kaydedildi.");
+        } else if (wantRef && (data.status === "no_markers" || data.status === "stale_frame")) {
+          cancelPendingRef(
+            "Altlık veya akış kesildiği için referans isteği iptal edildi. Düzelince yeniden 'Referans Al' düğmesine basın.",
+            { mode: "browser" }
+          );
         }
         mergeState(data);
       } else {
         const msg = data.error || `Sunucu hatası (${resp.status})`;
+        cancelPendingRef(
+          "Sunucu hatası nedeniyle referans isteği iptal edildi. Doğru kiti kontrol edip yeniden 'Referans Al' düğmesine basın.",
+          { mode: "browser" }
+        );
         clearLocalDecision("no_markers", `${msg} Önceki karar temizlendi.`);
         showToast(msg);
       }
     } catch (err) {
       if (!app.browserRunning || streamId !== app.browserStreamId || reqId !== app.browserReqId) return;
+      cancelPendingRef(
+        "Bağlantı veya zaman aşımı nedeniyle referans isteği iptal edildi. Doğru kiti kontrol edip yeniden 'Referans Al' düğmesine basın.",
+        { mode: "browser" }
+      );
       const msg =
         err && err.name === "AbortError"
           ? "Sunucu yanıtı zaman aşımına uğradı — önceki karar temizlendi."
@@ -1243,7 +1375,7 @@
       });
       app.liveLastFreshAt = Date.now();
       startStallWatchdog();
-      mergeState(data);
+      mergeState(data, { syncConfirmedRef: true });
       scheduleUsbStep(100);
     } catch (err) {
       showToast(err.message);
@@ -1258,7 +1390,7 @@
     );
     try {
       const data = await apiJson("/api/usb/stop", { method: "POST", body: "{}" }, 4000);
-      mergeState(data);
+      mergeState(data, { syncConfirmedRef: true });
     } catch (err) {
       showToast(err.message);
     }
@@ -1266,7 +1398,7 @@
 
   function stopUsbPolling() {
     invalidateUsbRequests();
-    app.usbPendingRef = false;
+    cancelPendingRef(null, { mode: "usb", showWarn: false });
     clearTimeout(app.usbTimer);
     app.usbTimer = null;
     if (!app.browserRunning) stopStallWatchdog();
@@ -1285,18 +1417,46 @@
     const controller = new AbortController();
     app.usbAbort = controller;
     try {
+      if (app.usbPendingRef && Date.now() - app.usbPendingRefStartedAt > 4000) {
+        cancelPendingRef(
+          "Görüntü sabitlenemediği için USB referans isteği iptal edildi. Sabitlenince yeniden 'Referans Al' düğmesine basın.",
+          { mode: "usb" }
+        );
+      }
       const wantRef = app.usbPendingRef;
-      const url = wantRef ? "/api/usb/step?capture_ref=1" : "/api/usb/step";
+      const refToken = wantRef ? app.usbPendingRefToken : null;
+      const frameSeq = ++app.liveFrameSeq;
+      const params = new URLSearchParams({
+        mode_gen: String(app.serverModeGen),
+        frame_seq: String(frameSeq),
+      });
+      if (wantRef) {
+        params.set("capture_ref", "1");
+        if (refToken) params.set("ref_token", refToken);
+      }
+      const url = `/api/usb/step?${params.toString()}`;
       const data = await apiJson(url, { method: "POST", body: "{}" }, 5000, controller);
       if (runId !== app.usbRunId) return;
+      if (data.stale_request) return;
       if (data.status !== "stale_frame") app.liveLastFreshAt = Date.now();
       if (wantRef && data.reference_captured === true) {
-        app.usbPendingRef = false;
+        cancelPendingRef(null, { mode: "usb", showWarn: false });
+        app.confirmedRefSeq = data.ref_seq || 0;
+        app.refUncertain = false;
         showToast("Referans kaydedildi.");
+      } else if (wantRef && (data.status === "no_markers" || data.status === "stale_frame")) {
+        cancelPendingRef(
+          "USB altlık veya akış kesildiği için referans isteği iptal edildi. Düzelince yeniden 'Referans Al' düğmesine basın.",
+          { mode: "usb" }
+        );
       }
       mergeState(data);
     } catch (err) {
       if (runId !== app.usbRunId) return;
+      cancelPendingRef(
+        "USB bağlantısı veya zaman aşımı nedeniyle referans isteği iptal edildi. Doğru kiti kontrol edip yeniden 'Referans Al' düğmesine basın.",
+        { mode: "usb" }
+      );
       const msg =
         err && err.name === "AbortError"
           ? "USB kamera isteği zaman aşımına uğradı — önceki karar temizlendi."
@@ -1389,7 +1549,7 @@
   async function init() {
     try {
       const data = await apiJson("/api/state", { method: "GET", headers: {} });
-      mergeState(data);
+      mergeState(data, { syncConfirmedRef: true });
       if (data.usb_active) {
         scheduleUsbStep(150);
       }

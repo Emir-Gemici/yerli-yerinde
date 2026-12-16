@@ -607,6 +607,79 @@ class AppSecurityChecks(unittest.TestCase):
             yerli_yerinde_app.compare = orig_compare
             self._req("/api/mode", "POST", {"mode": "demo"})
 
+    def test_ref_seq_mode_gen_and_late_capture_ref_guards(self):
+        ref_ok, miss_now = demo("missing")
+        blank = np.full((240, 320, 3), 240, dtype=np.uint8)
+        st = self.server.state
+        orig_align = yerli_yerinde_app.align
+        try:
+            _, m_b = self._req("/api/mode", "POST", {"mode": "browser"})
+            gen_b = m_b["mode_gen"]
+            yerli_yerinde_app.align = lambda _f: ref_ok.copy()
+            st.process_camera_frame(blank, capture_ref=False, mode_gen=gen_b, frame_seq=1)
+            cap1 = st.process_camera_frame(blank, capture_ref=True, ref_token="b-1", mode_gen=gen_b, frame_seq=2)
+            self.assertTrue(cap1["reference_captured"])
+            seq1 = cap1["ref_seq"]
+            self.assertGreater(seq1, 0)
+
+            # Duplicate ref_token must not re-capture reference
+            dup = st.process_camera_frame(blank, capture_ref=True, ref_token="b-1", mode_gen=gen_b, frame_seq=3)
+            self.assertFalse(dup["reference_captured"])
+            self.assertEqual(dup["ref_seq"], seq1)
+
+            # Newer normal frame advances _max_client_seq; late out-of-order capture_ref=1 with missing kit is rejected!
+            yerli_yerinde_app.align = lambda _f: miss_now.copy()
+            st.process_camera_frame(blank, capture_ref=False, mode_gen=gen_b, frame_seq=10)
+            late = st.process_camera_frame(blank, capture_ref=True, ref_token="b-late", mode_gen=gen_b, frame_seq=9)
+            self.assertTrue(late["stale_request"])
+            self.assertFalse(late["reference_captured"])
+            self.assertEqual(late["ref_seq"], seq1)
+
+            # Preserved ok reference still detects missing kit
+            for k in range(11, 16):
+                cur = st.process_camera_frame(blank, capture_ref=False, mode_gen=gen_b, frame_seq=k)
+            self.assertFalse(cur["decision"]["ok"])
+            self.assertTrue(any(c["state"] == "missing" for c in cur["decision"]["cells"]))
+
+            # clear_reference bumps mode_gen so late capture_ref with old mode_gen is rejected
+            _, clr = self._req("/api/reference/clear", "POST", {})
+            self.assertGreater(clr["mode_gen"], gen_b)
+            late_clear = st.process_camera_frame(blank, capture_ref=True, ref_token="b-oldgen", mode_gen=gen_b, frame_seq=99)
+            self.assertTrue(late_clear["stale_request"])
+            self.assertFalse(st.get_state()["has_reference"])
+
+            # USB mode: late frame_seq and stale mode_gen rejected without mutating reference
+            _, m_u = self._req("/api/mode", "POST", {"mode": "usb"})
+            gen_u = m_u["mode_gen"]
+            yerli_yerinde_app.align = lambda _f: ref_ok.copy()
+            with st._usb_lock:
+                st._usb_running = True
+                st._usb_error = None
+                st._usb_latest_frame = blank.copy()
+                st._usb_last_ok_ts = yerli_yerinde_app.time.monotonic()
+                st._usb_frame_seq = 1
+                st._usb_consumed_seq = 0
+                st._usb_identical_count = 0
+            st.step_usb(capture_ref=False, mode_gen=gen_u, frame_seq=1)
+            with st._usb_lock:
+                st._usb_frame_seq += 1
+                st._usb_last_ok_ts = yerli_yerinde_app.time.monotonic()
+            u_cap = st.step_usb(capture_ref=True, ref_token="u-1", mode_gen=gen_u, frame_seq=2)
+            self.assertTrue(u_cap["reference_captured"])
+            u_seq = u_cap["ref_seq"]
+            with st._usb_lock:
+                st._usb_frame_seq += 1
+                st._usb_last_ok_ts = yerli_yerinde_app.time.monotonic()
+            st.step_usb(capture_ref=False, mode_gen=gen_u, frame_seq=5)
+            u_late = st.step_usb(capture_ref=True, ref_token="u-late", mode_gen=gen_u, frame_seq=4)
+            self.assertTrue(u_late["stale_request"])
+            self.assertEqual(u_late["ref_seq"], u_seq)
+            with st._usb_lock:
+                st._usb_running = False
+        finally:
+            yerli_yerinde_app.align = orig_align
+            self._req("/api/mode", "POST", {"mode": "demo"})
+
 
 class BenchSplitChecks(unittest.TestCase):
     def test_final_split_works_and_disjoint(self):

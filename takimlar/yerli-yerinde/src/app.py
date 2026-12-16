@@ -127,6 +127,11 @@ class StationState:
         self.ref_encoded = None
         self.ref_source: str | None = None
         self.ref_captured_at: float | None = None
+        self.ref_seq: int = 0
+        self.ref_token: str | None = None
+        self._mode_gen: int = 0
+        self._max_client_seq: int | None = None
+        self._consumed_ref_tokens: list[str] = []
         self.now_grid: np.ndarray | None = None
         self.last_decision: dict | None = None
         self.status = "camera_idle"
@@ -166,6 +171,30 @@ class StationState:
         self._donor_parts: list[np.ndarray] = []
 
         self.load_demo_scenario("mixed")
+
+    def _bump_mode_gen_locked(self) -> None:
+        self._mode_gen += 1
+        self._max_client_seq = None
+
+    def _record_ref_locked(self, ref_token: str | None = None) -> None:
+        self.ref_seq += 1
+        self.ref_token = ref_token
+        if ref_token:
+            if ref_token not in self._consumed_ref_tokens:
+                self._consumed_ref_tokens.append(ref_token)
+                if len(self._consumed_ref_tokens) > 64:
+                    self._consumed_ref_tokens = self._consumed_ref_tokens[-64:]
+
+    def _accept_client_seq_locked(
+        self, mode_gen: int | None, frame_seq: int | None
+    ) -> bool:
+        if mode_gen is not None and mode_gen != self._mode_gen:
+            return False
+        if frame_seq is not None:
+            if self._max_client_seq is not None and frame_seq < self._max_client_seq:
+                return False
+            self._max_client_seq = frame_seq
+        return True
 
     def _reset_decision_confirm_locked(self) -> None:
         self._confirmed_sig = None
@@ -216,6 +245,7 @@ class StationState:
         include_ref: bool = True,
         include_now: bool = True,
         reference_captured: bool = False,
+        stale_request: bool = False,
     ) -> dict:
         return {
             "engine_name": self.engine.name,
@@ -230,6 +260,10 @@ class StationState:
             "message": self.message,
             "has_reference": self.ref_encoded is not None,
             "reference_captured": bool(reference_captured),
+            "ref_seq": self.ref_seq,
+            "ref_token": self.ref_token,
+            "mode_gen": self._mode_gen,
+            "stale_request": bool(stale_request),
             "ref_source": self.ref_source,
             "ref_captured_at": self.ref_captured_at,
             "custom_edits": self.custom_edits,
@@ -288,6 +322,7 @@ class StationState:
             self.mode = "demo"
             self.scenario = scenario
             self.custom_edits = 0
+            self._bump_mode_gen_locked()
             self._reset_motion_locked()
             try:
                 ref_grid, now_grid = demo(scenario)
@@ -296,6 +331,7 @@ class StationState:
                 self.ref_encoded = None
                 self.ref_source = None
                 self.ref_captured_at = None
+                self.ref_token = None
                 self.now_grid = None
                 self._clear_decision_locked("demo_unavailable", str(exc))
                 self.metrics = {
@@ -321,6 +357,7 @@ class StationState:
             self.ref_encoded = ref_encoded
             self.ref_source = f"Sentetik prova ({SCENARIO_LABELS[scenario]})"
             self.ref_captured_at = time.time()
+            self._record_ref_locked(None)
             self.now_grid = now_grid.copy()
             self.last_decision = decision
             self.status = "ready"
@@ -453,12 +490,14 @@ class StationState:
 
         with self.lock:
             self.mode = new_mode
+            self._bump_mode_gen_locked()
             self._reset_motion_locked()
             self.now_grid = None
             self.ref_grid = None
             self.ref_encoded = None
             self.ref_source = None
             self.ref_captured_at = None
+            self.ref_token = None
             self.custom_edits = 0
             idle_msg = (
                 "Tarayıcı kamerası kapalı. Başlatmak için düğmeye basın."
@@ -505,6 +544,7 @@ class StationState:
             }
             self.ref_source = source_labels.get(self.mode, self.mode)
             self.ref_captured_at = time.time()
+            self._record_ref_locked(None)
             self._reset_decision_confirm_locked()
             self.metrics["infer_ms"] = infer_ms
             if self.mode == "demo":
@@ -526,6 +566,7 @@ class StationState:
     def stop_browser(self) -> dict:
         with self.lock:
             if self.mode == "browser":
+                self._bump_mode_gen_locked()
                 self._reset_motion_locked()
                 self.now_grid = None
                 self._clear_decision_locked(
@@ -543,10 +584,12 @@ class StationState:
 
     def clear_reference(self) -> dict:
         with self.lock:
+            self._bump_mode_gen_locked()
             self.ref_grid = None
             self.ref_encoded = None
             self.ref_source = None
             self.ref_captured_at = None
+            self.ref_token = None
             self._reset_decision_confirm_locked()
             self._clear_decision_locked(
                 "no_reference" if self.now_grid is not None else "camera_idle",
@@ -555,10 +598,24 @@ class StationState:
             return self._snapshot_locked(include_ref=True, include_now=False)
 
     def process_camera_frame(
-        self, bgr_frame: np.ndarray, capture_ref: bool = False
+        self,
+        bgr_frame: np.ndarray,
+        capture_ref: bool = False,
+        ref_token: str | None = None,
+        mode_gen: int | None = None,
+        frame_seq: int | None = None,
     ) -> dict:
         t_start = time.perf_counter()
         with self.lock:
+            if not self._accept_client_seq_locked(mode_gen, frame_seq):
+                return self._snapshot_locked(
+                    include_ref=False,
+                    include_now=False,
+                    reference_captured=False,
+                    stale_request=True,
+                )
+            if capture_ref and ref_token and ref_token in self._consumed_ref_tokens:
+                capture_ref = False
             now_ts = time.monotonic()
             prev_ts = self.last_frame_ts
             fps = self._update_fps_locked(now_ts)
@@ -688,6 +745,7 @@ class StationState:
                     else f"Kart USB kamerası ({self._usb_device})"
                 )
                 self.ref_captured_at = time.time()
+                self._record_ref_locked(ref_token)
                 self._reset_decision_confirm_locked()
                 self._clear_decision_locked(
                     "reference_saved",
@@ -823,8 +881,10 @@ class StationState:
                 self.ref_encoded = None
                 self.ref_source = None
                 self.ref_captured_at = None
+                self.ref_token = None
                 self.custom_edits = 0
             self.mode = "usb"
+            self._bump_mode_gen_locked()
             self._reset_motion_locked()
             self.now_grid = None
             self._clear_decision_locked(
@@ -881,6 +941,7 @@ class StationState:
 
         with self.lock:
             if self.mode == "usb":
+                self._bump_mode_gen_locked()
                 self._reset_motion_locked()
                 self.now_grid = None
                 self._clear_decision_locked(
@@ -896,8 +957,22 @@ class StationState:
                 }
             return self._snapshot_locked(include_ref=False, include_now=False)
 
-    def step_usb(self, capture_ref: bool = False) -> dict:
+    def step_usb(
+        self,
+        capture_ref: bool = False,
+        ref_token: str | None = None,
+        mode_gen: int | None = None,
+        frame_seq: int | None = None,
+    ) -> dict:
         now_ts = time.monotonic()
+        with self.lock:
+            if not self._accept_client_seq_locked(mode_gen, frame_seq):
+                return self._snapshot_locked(
+                    include_ref=False,
+                    include_now=False,
+                    reference_captured=False,
+                    stale_request=True,
+                )
         with self._usb_lock:
             if not self._usb_running:
                 raise RuntimeError("Kart USB kamerası aktif değil.")
@@ -951,7 +1026,13 @@ class StationState:
                 self._expire_stale_live_decision_locked(now_ts)
                 return self._snapshot_locked(include_ref=False, include_now=False)
 
-        return self.process_camera_frame(frame, capture_ref=capture_ref)
+        return self.process_camera_frame(
+            frame,
+            capture_ref=capture_ref,
+            ref_token=ref_token,
+            mode_gen=mode_gen,
+            frame_seq=frame_seq,
+        )
 
     def shutdown(self) -> None:
         self.stop_usb()
@@ -1161,8 +1242,14 @@ class YerliYerindeHandler(BaseHTTPRequestHandler):
         path = parsed.path
         query = parse_qs(parsed.query)
         capture_ref = query.get("capture_ref", ["0"])[0] in ("1", "true", "yes")
+        raw_token = query.get("ref_token", [None])[0]
+        ref_token = str(raw_token)[:64] if raw_token else None
+        raw_mode_gen = query.get("mode_gen", [None])[0]
+        raw_frame_seq = query.get("frame_seq", [None])[0]
 
         try:
+            mode_gen = int(raw_mode_gen) if raw_mode_gen is not None else None
+            frame_seq = int(raw_frame_seq) if raw_frame_seq is not None else None
             if path == "/api/mode":
                 body = self._read_json()
                 self._send_json(self.server.state.set_mode(str(body.get("mode", ""))))
@@ -1198,7 +1285,13 @@ class YerliYerindeHandler(BaseHTTPRequestHandler):
                 raw = self._read_body(max_bytes=MAX_FRAME_BYTES)
                 frame = decode_jpeg_bgr(raw)
                 self._send_json(
-                    self.server.state.process_camera_frame(frame, capture_ref=capture_ref)
+                    self.server.state.process_camera_frame(
+                        frame,
+                        capture_ref=capture_ref,
+                        ref_token=ref_token,
+                        mode_gen=mode_gen,
+                        frame_seq=frame_seq,
+                    )
                 )
                 return
 
@@ -1217,7 +1310,14 @@ class YerliYerindeHandler(BaseHTTPRequestHandler):
                 return
 
             if path == "/api/usb/step":
-                self._send_json(self.server.state.step_usb(capture_ref=capture_ref))
+                self._send_json(
+                    self.server.state.step_usb(
+                        capture_ref=capture_ref,
+                        ref_token=ref_token,
+                        mode_gen=mode_gen,
+                        frame_seq=frame_seq,
+                    )
+                )
                 return
 
             self._send_json({"error": "Bilinmeyen uç nokta."}, status=HTTPStatus.NOT_FOUND)
